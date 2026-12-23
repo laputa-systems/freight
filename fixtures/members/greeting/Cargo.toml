@@ -5,3 +5,6 @@ edition.workspace = true
 
 [dependencies]
 numbers = { path = "../numbers" }
+
+[lints]
+workspace = true

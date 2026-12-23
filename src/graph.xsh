@@ -441,9 +441,7 @@ pure compile_task(
       yield settings.wrapper
     }
     yield @[rustc, "--crate-name", name]
-    if unit.target.edition != "2015" {
-      yield f"--edition={unit.target.edition}"
-    }
+    yield f"--edition={unit.target.edition}"
     yield source_argument(capture, package, unit)
     yield @["--error-format=json", "--json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent"]
     for crate_type in unit.target.crate_types {

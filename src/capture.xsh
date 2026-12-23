@@ -73,6 +73,9 @@ const PROFILE_FIELDS = [
 const DEPENDENCY_FIELDS = ["index", "extern_crate_name", "public", "noprelude", "nounused"]
 const TARGET_CONFIG_FIELDS = ["linker", "rustflags", "rustdocflags", "runner", "ar"]
 
+# Cargo adds `-Z unstable-options` for any other.
+const EDITIONS = ["2015", "2018", "2021", "2024"]
+
 # Cargo asks for the cfgs of a compile with every crate type, and rustc drops `crt-static` when one of them is dynamic.
 const QUERIED_CRATE_TYPES = ["bin", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"]
 
@@ -123,6 +126,9 @@ pure checked_unit(raw: Any) -> Result[model.BuildUnit, Error] {
   known_fields(f"the profile of {what}", fields.profile, PROFILE_FIELDS)?
   for dependency in fields.dependencies {
     known_fields(f"a dependency of {what}", dependency, DEPENDENCY_FIELDS)?
+  }
+  if unit.target.edition not in EDITIONS {
+    return Err(CaptureError.Unsupported(f"edition {unit.target.edition} of {what}"))
   }
   if unit.mode not in ["build", "run-custom-build"] {
     return Err(CaptureError.Unsupported(f"unit mode '{unit.mode}' of {what}"))

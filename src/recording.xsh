@@ -54,7 +54,7 @@ export type Comparison = {compared: Int, differences: List[Difference]}
 ## Run `command` in `cwd` under strace. `trace` is a scratch file; it is removed once it has been read.
 export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env, error] -> Result[Recording, Error] {
   let argv = [
-    "strace", "-f", "-qq", "--seccomp-bpf", "-v", "-xx", "-s", "4000000", "-e", "trace=execve,chdir", "-e", "signal=none",
+    "strace", "-f", "-q", "--seccomp-bpf", "-v", "-xx", "-s", "4000000", "-e", "trace=execve,chdir,clone,clone3,fork,vfork", "-e", "signal=none",
     "-e", "status=successful", "-o", trace.display(), "--", @command,
   ]
   var passed: Map[Bytes] = {}
@@ -71,6 +71,19 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
   var steps: List[Step] = []
   for line in trace.lines()? {
     let pid = line.words()[0]
+    if " +++ " in line {
+      directories[pid] = ""
+      continue
+    }
+    let call = line.words()[1].split("(")[0]
+    if call in ["clone", "clone3", "fork", "vfork"] {
+      # A vforked child writes its lines before the line that returns its number.
+      let child = line.words()[-1]
+      if (directories.get(child) ?? "") == "" {
+        directories[child] = directories.get(pid) ?? ""
+      }
+      continue
+    }
     if " chdir(\"" in line {
       directories[pid] = words(line)?[0]
       continue
@@ -88,7 +101,10 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
     let argv_words = words(sections[1])?
     let step_env = environment(words(sections[2])?)
     if is_compiler_run(argv_words, step_env, Path(program)) or is_script_run(Path(program)) {
-      steps += [Step(program:, argv: argv_words, env: step_env, cwd: directories.get(pid) ?? cwd.display())]
+      let moved = directories.get(pid) ?? ""
+      steps += [
+        Step(program:, argv: argv_words, env: step_env, cwd: if moved == "" { cwd.display() } else { moved }),
+      ]
     }
   }
   trace.remove()?
