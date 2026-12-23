@@ -1,0 +1,98 @@
+use builds
+use recording
+
+test source_edits_rebuild_the_crate_and_its_dependents { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  builds.capture(project, [])?
+  let _ = builds.both(project, [])?
+  let idle = builds.both(project, [])?
+  test.eq(recording.units_run(idle.cargo), [])?
+  builds.same_units(idle, "no change")?
+
+  for file in ["app/src/second.rs", "greeting/src/lib.rs", "numbers/src/lib.rs"] {
+    let source = project.root / file
+    source.write(source.read_text()? + "\n// changed\n")
+    let pair = builds.both(project, [])?
+    test.ok(recording.units_run(pair.cargo).len() > 0, file)?
+    builds.same_units(pair, file)?
+  }
+}
+
+test build_script_inputs_rebuild_what_reads_them { |ctx|
+  let project = builds.fixture(ctx, "script")?
+  builds.capture(project, [])?
+  let _ = builds.both(project, [])?
+  builds.same_units(builds.both(project, [])?, "no change")?
+
+  (project.root / "native/data/two.txt").write("changed\n")
+  builds.same_units(builds.both(project, [])?, "a file in a watched directory")?
+  (project.root / "native/data/three.txt").write("new\n")
+  builds.same_units(builds.both(project, [])?, "a new file in a watched directory")?
+  (project.root / "native/data/one.txt").remove()?
+  builds.same_units(builds.both(project, [])?, "a file removed from a watched directory")?
+  (project.root / "whole/settings.txt").write("changed\n")
+  builds.same_units(builds.both(project, [])?, "a package file, with no rerun instruction")?
+  (project.root / "whole/new.txt").write("new\n")
+  builds.same_units(builds.both(project, [])?, "a new package file, with no rerun instruction")?
+  let script = project.root / "native/build.rs"
+  script.write(script.read_text()? + "\n// changed\n")
+  builds.same_units(builds.both(project, [])?, "a build script")?
+
+  env ({FREIGHT_FIXTURE_MODE: "special"}) {
+    builds.same_units(builds.both(project, [])?, "a variable that a build script declared")?
+    builds.same_units(builds.both(project, [])?, "the same variable again")?
+  }
+  builds.same_units(builds.both(project, [])?, "the variable unset")?
+}
+
+test variables_read_by_a_crate_rebuild_it { |ctx|
+  let project = builds.fixture(ctx, "plain")?
+  builds.capture(project, [])?
+  let _ = builds.both(project, [])?
+  env ({FREIGHT_FIXTURE_AMBIENT: "set"}) {
+    let pair = builds.both(project, [])?
+    test.eq(recording.units_run(pair.cargo).len(), 1)?
+    builds.same_units(pair, "set")?
+    builds.same_units(builds.both(project, [])?, "again")?
+  }
+}
+
+test features_flags_and_toolchain_rebuild { |ctx|
+  let project = builds.fixture(ctx, "plain")?
+  builds.capture(project, [])?
+  let _ = builds.both(project, [])?
+
+  builds.capture(project, ["--no-default-features"])?
+  let fewer = builds.both(project, ["--no-default-features"])?
+  test.eq(recording.units_run(fewer.cargo).len(), 1)?
+  builds.same_units(fewer, "features")?
+
+  (project.root / ".cargo").mkdir()?
+  (project.root / ".cargo/config.toml").write("[target.x86_64-unknown-linux-musl]\nrustflags = [\"-Cdebug-assertions=on\"]\n")
+  builds.capture(project, [])?
+  let flags = builds.both(project, [])?
+  test.eq(recording.units_run(flags.cargo).len(), 1)?
+  builds.same_units(flags, "flags")?
+
+  let other = {...project, toolchain: Path(env.get("FREIGHT_OTHER_TOOLCHAIN")?)}
+  builds.capture(other, [])?
+  let switched = builds.both(other, [])?
+  test.eq(recording.units_run(switched.cargo).len(), 1)?
+  builds.same_units(switched, "toolchain")?
+}
+
+test failed_compile_is_not_taken_as_complete { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  builds.capture(project, [])?
+  let _ = builds.both(project, [])?
+  let source = project.root / "numbers/src/lib.rs"
+  let good = source.read_text()?
+  source.write(good + "\nfn broken( {}\n")
+  test.ok(builds.cargo(project, [])?.exit_code != 0, "Cargo rejects the source")?
+  test.ok(builds.freight(project)?.exit_code != 0, "Freight rejects the source")?
+  test.ok(builds.freight(project)?.exit_code != 0, "Freight rejects it again")?
+  source.write(good)
+  let pair = builds.both(project, [])?
+  test.ok(recording.units_run(pair.freight).len() > 0, "Freight compiles the repaired source")?
+  builds.same_units(builds.both(project, [])?, "after the repair")?
+}
