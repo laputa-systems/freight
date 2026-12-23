@@ -1,0 +1,19 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "app"
+path = "src/main.rs"
+
+[[bin]]
+name = "second-app"
+path = "src/second.rs"
+
+[dependencies]
+greeting = { path = "../greeting" }
+sums = { path = "../numbers", package = "numbers" }
+
+[lints]
+workspace = true

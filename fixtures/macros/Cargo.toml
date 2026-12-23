@@ -1,0 +1,3 @@
+[workspace]
+members = ["app", "answer-macro", "shared"]
+resolver = "3"

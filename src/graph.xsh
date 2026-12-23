@@ -1,0 +1,706 @@
+##! Turns a captured build into Buildlib tasks: file names, unit hashes, rustc arguments, environments and dependencies, by the rules of the Cargo that `docs/differences.md` names.
+use c_build as make
+use capture_model as model
+use launch_model as launch
+
+## A capture that Freight cannot build.
+export error GraphError = Unsupported | Malformed
+
+## Where and how a captured build runs. An empty `wrapper` runs rustc directly.
+export type Settings = {
+  target_dir: Str,
+  xsh: Path,
+  launcher: Path,
+  wrapper: Str,
+  config_env: Map[Str],
+}
+
+type Names = {hash: Str, dir: Str, task: Str}
+type Closure = {to_link: List[Int], plugins: List[Int]}
+type Pending = {index: Int, lto: Str}
+
+const LINKABLE = ["lib", "rlib", "dylib", "proc-macro"]
+const PIPELINED = ["lib", "rlib"]
+
+pure crate_name(target: model.Target) -> Str {
+  target.name.replace("-", with: "_")
+}
+
+pure is_script(unit: model.BuildUnit) -> Bool {
+  "custom-build" in unit.target.kind
+}
+
+pure is_run(unit: model.BuildUnit) -> Bool {
+  unit.mode == "run-custom-build"
+}
+
+pure for_host(unit: model.BuildUnit) -> Bool {
+  is_script(unit) or "proc-macro" in unit.target.kind
+}
+
+pure any_of(types: List[Str], wanted: List[Str]) -> Bool {
+  true in [crate_type in wanted for crate_type in types]
+}
+
+pure is_linkable(unit: model.BuildUnit) -> Bool {
+  ! is_script(unit) and "bin" not in unit.target.kind and any_of(unit.target.crate_types, LINKABLE)
+}
+
+pure needs_objects(unit: model.BuildUnit) -> Bool {
+  false in [crate_type in PIPELINED for crate_type in unit.target.crate_types]
+}
+
+## The unit indices with every dependency before its dependents.
+export pure build_order(units: List[model.BuildUnit]) -> Result[List[Int], Error] {
+  var state: Map[Int] = {}
+  var order: List[Int] = []
+  for start in range(units.len()) {
+    var stack = [start]
+    while ! stack.is_empty() {
+      let index = stack[stack.len() - 1]
+      let key = f"{index}"
+      let seen = state.get(key) ?? 0
+      if seen == 2 {
+        stack = stack[0..stack.len() - 1]
+        continue
+      }
+      if seen == 1 {
+        state[key] = 2
+        order += [index]
+        stack = stack[0..stack.len() - 1]
+        continue
+      }
+      state[key] = 1
+      for dependency in units[index].dependencies {
+        let next = state.get(f"{dependency.index}") ?? 0
+        if next == 1 {
+          return Err(GraphError.Malformed(f"cycle through {units[index].package}"))
+        }
+        if next == 0 {
+          stack += [dependency.index]
+        }
+      }
+    }
+  }
+  order
+}
+
+pure object_lto(types: List[Str]) -> Str {
+  if false in [crate_type == "dylib" for crate_type in types] { "both" } else { "object" }
+}
+
+pure needs_object(types: List[Str]) -> Bool {
+  any_of(types, ["bin", "staticlib", "cdylib", "dylib", "proc-macro"])
+}
+
+pure merged_lto(left: Str, right: Str) -> Str {
+  return left when left == right or left.starts_with("run:")
+  return right when right.starts_with("run:")
+  return "off" when left == "off" or right == "off"
+
+  "both"
+}
+
+pure unit_lto(unit: model.BuildUnit, parent: Str) -> Str {
+  let types = unit.target.crate_types
+  return "object" when for_host(unit)
+
+  if ! any_of(types, ["lib", "rlib", "dylib", "proc-macro"]) {
+    return "object" when unit.profile.lto == "false"
+    return "off" when unit.profile.lto == "off"
+    return "run:" when unit.profile.lto == "true"
+
+    return f"run:{unit.profile.lto}"
+  }
+  let objects = needs_object(types)
+  if parent.starts_with("run:") {
+    return if objects { object_lto(types) } else { "bitcode" }
+  }
+  return object_lto(types) when parent == "bitcode" and objects
+
+  parent
+}
+
+pure root_lto(unit: model.BuildUnit) -> Str {
+  return "object" when unit.profile.lto == "false" or for_host(unit)
+  return "off" when unit.profile.lto == "off"
+
+  if needs_object(unit.target.crate_types) { object_lto(unit.target.crate_types) } else { "bitcode" }
+}
+
+## Which of rustc's LTO modes each unit takes: `object`, `bitcode`, `both`, `off` or `run:KIND`.
+export pure lto_modes(units: List[model.BuildUnit], roots: List[Int]) -> Map[Str] {
+  var modes: Map[Str] = {}
+  for root in roots {
+    var stack = [Pending(index: root, lto: root_lto(units[root]))]
+    while ! stack.is_empty() {
+      let item = stack[stack.len() - 1]
+      stack = stack[0..stack.len() - 1]
+      let key = f"{item.index}"
+      let wanted = unit_lto(units[item.index], item.lto)
+      let known = modes.get(key) ?? ""
+      let mode = if known == "" { wanted } else { merged_lto(wanted, known) }
+      continue when mode == known
+
+      modes[key] = mode
+      for dependency in units[item.index].dependencies {
+        stack += [Pending(index: dependency.index, lto: mode)]
+      }
+    }
+  }
+  modes
+}
+
+pure profile_dir(name: Str) -> Result[Str, Error] {
+  match name {
+    "release" => Ok("release")
+    "dev" => Ok("debug")
+    else => Err(GraphError.Unsupported(f"profile '{name}'"))
+  }
+}
+
+pure artifact_dir(settings: Settings, platform: Str, profile: Str) -> Result[Str, Error] {
+  let base = if platform == "" { settings.target_dir } else { f"{settings.target_dir}/{platform}" }
+  f"{base}/{profile_dir(profile)?}"
+}
+
+pure package_of(capture: model.Capture, unit: model.BuildUnit) -> Result[model.Package, Error] {
+  match capture.packages.get(unit.package) {
+    Ok(package) => Ok(package)
+    Err(_) => Err(GraphError.Malformed(f"no package {unit.package}"))
+  }
+}
+
+pure unit_names(
+  capture: model.Capture, settings: Settings, order: List[Int], modes: Map[Str],
+) -> Result[Map[Names], Error] {
+  var names: Map[Names] = {}
+  for index in order {
+    let unit = capture.units[index]
+    let package = package_of(capture, unit)?
+    let dependencies = [names.get(f"{dependency.index}")?.hash for dependency in unit.dependencies]
+    let identity = json.encode({
+      package: unit.package.replace(capture.workspace_root, with: "."),
+      target: unit.target.name,
+      kind: unit.target.kind,
+      mode: unit.mode,
+      platform: unit.platform,
+      features: unit.features,
+      profile: unit.profile,
+      lto: modes.get(f"{index}") ?? "",
+      rustc: capture.rustc_version,
+      rustflags: if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags },
+      dependencies: dependencies |> sort(),
+    })?
+    let hash = bytes.from_text(identity).sha256().hex()[0..16]
+    let dir = f"{artifact_dir(settings, unit.platform, unit.profile.name)?}/build/{package.name}/{hash}"
+    names[f"{index}"] = Names(hash:, dir:, task: f"{package.name}-{hash}")
+  }
+  names
+}
+
+pure file_suffix(unit: model.BuildUnit, hash: Str) -> Str {
+  if is_script(unit) or any_of(unit.target.crate_types, ["bin", "dylib", "cdylib"]) { "" } else { f"-{hash}" }
+}
+
+pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+  let name = crate_name(unit.target)
+  let base = f"{names.dir}/out/lib{name}{file_suffix(unit, names.hash)}"
+  collect {
+    for crate_type in unit.target.crate_types {
+      yield match crate_type {
+        "bin" => f"{names.dir}/out/{name}"
+        "lib" => f"{base}.rlib"
+        "rlib" => f"{base}.rlib"
+        "dylib" => f"{base}.so"
+        "cdylib" => f"{base}.so"
+        "proc-macro" => f"{base}.so"
+        "staticlib" => f"{base}.a"
+        else => { return Err(GraphError.Unsupported(f"crate type '{crate_type}'")) }
+      }
+    }
+  }
+}
+
+pure has_metadata(unit: model.BuildUnit) -> Bool {
+  ! is_script(unit) and any_of(unit.target.crate_types, ["lib", "rlib", "dylib"])
+}
+
+pure metadata_output(unit: model.BuildUnit, names: Names) -> Str {
+  f"{names.dir}/out/lib{crate_name(unit.target)}{file_suffix(unit, names.hash)}.rmeta"
+}
+
+pure extern_files(unit: model.BuildUnit, dependency: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+  if ! needs_objects(unit) and ! needs_objects(dependency) {
+    return [metadata_output(dependency, names)]
+  }
+  let linkable = [
+    file for file in link_outputs(dependency, names)? if ! file.ends_with(".a")
+  ]
+  if has_metadata(dependency) { linkable.push(metadata_output(dependency, names)) } else { linkable }
+}
+
+pure lto_words(mode: Str) -> List[Str] {
+  match mode {
+    "object" => ["-C", "embed-bitcode=no"]
+    "bitcode" => ["-C", "linker-plugin-lto"]
+    "both" => []
+    "off" => ["-C", "lto=off", "-C", "embed-bitcode=no"]
+    "run:" => ["-C", "lto"]
+    else => ["-C", mode.replace("run:", with: "lto=")]
+  }
+}
+
+pure profile_words(capture: model.Capture, unit: model.BuildUnit, mode: Str) -> List[Str] {
+  let profile = unit.profile
+  let triple = if unit.platform == "" { capture.host } else { unit.platform }
+  let supported = capture.split_debuginfo.get(triple) ?? []
+  collect {
+    if profile.opt_level != "0" {
+      yield @["-C", f"opt-level={profile.opt_level}"]
+    }
+    if profile.panic != "unwind" {
+      yield @["-C", f"panic={profile.panic}"]
+    }
+    if profile.panic == "immediate-abort" {
+      yield @["-Z", "unstable-options"]
+    }
+    yield @lto_words(mode)
+    if profile.codegen_backend != "" {
+      yield @["-Z", f"codegen-backend={profile.codegen_backend}"]
+    }
+    if profile.codegen_units != 0 {
+      yield @["-C", f"codegen-units={profile.codegen_units}"]
+    }
+    if profile.debuginfo != "none" {
+      yield @["-C", f"debuginfo={profile.debuginfo}"]
+      if profile.split_debuginfo in supported {
+        yield @["-C", f"split-debuginfo={profile.split_debuginfo}"]
+      }
+    }
+  }
+}
+
+pure check_words(profile: model.Profile) -> List[Str] {
+  let assertions = profile.debug_assertions
+  let overflow = profile.overflow_checks
+  collect {
+    if profile.opt_level != "0" and assertions {
+      yield @["-C", "debug-assertions=on"]
+    }
+    if profile.opt_level == "0" and ! assertions {
+      yield @["-C", "debug-assertions=off"]
+    }
+    if overflow and ! assertions {
+      yield @["-C", "overflow-checks=on"]
+    }
+    if assertions and ! overflow {
+      yield @["-C", "overflow-checks=off"]
+    }
+  }
+}
+
+pure source_argument(capture: model.Capture, package: model.Package, unit: model.BuildUnit) -> Str {
+  let prefix = capture.workspace_root + "/"
+  if package.local and unit.target.src_path.starts_with(prefix) {
+    unit.target.src_path.replace(prefix, with: "")
+  } else {
+    unit.target.src_path
+  }
+}
+
+pure compile_cwd(capture: model.Capture, package: model.Package, unit: model.BuildUnit) -> Str {
+  if package.local and unit.target.src_path.starts_with(capture.workspace_root + "/") {
+    capture.workspace_root
+  } else {
+    package.root
+  }
+}
+
+pure search_dirs(units: List[model.BuildUnit], index: Int, names: Map[Names]) -> Result[List[Str], Error] {
+  var dirs: Set[Str] = set.empty()
+  var visited: Set[Int] = set.empty()
+  var stack = [
+    dependency.index for dependency in units[index].dependencies if ! is_script(units[dependency.index])
+  ]
+  while ! stack.is_empty() {
+    let current = stack[stack.len() - 1]
+    stack = stack[0..stack.len() - 1]
+    if current in visited {
+      continue
+    }
+    visited = visited.add(current)
+    continue when "proc-macro" in units[current].target.kind
+
+    for dependency in units[current].dependencies {
+      continue when is_script(units[dependency.index])
+
+      dirs = dirs.add(names.get(f"{dependency.index}")?.dir + "/out")
+      stack += [dependency.index]
+    }
+  }
+  [dir for dir in dirs] |> sort()
+}
+
+pure script_closures(capture: model.Capture, order: List[Int]) -> Result[Map[Closure], Error] {
+  var closures: Map[Closure] = {}
+  for index in order {
+    let unit = capture.units[index]
+    var to_link: List[Int] = []
+    var plugins: List[Int] = []
+    if ! is_script(unit) {
+      for dependency in unit.dependencies {
+        if is_run(capture.units[dependency.index]) and dependency.index not in to_link {
+          to_link += [dependency.index]
+        }
+      }
+    }
+    let sorted_dependencies = [
+      {index: dependency.index, name: package_of(capture, capture.units[dependency.index])?.name}
+      for dependency in unit.dependencies
+    ] |> sort-by .name
+    for dependency in sorted_dependencies {
+      let below = closures.get(f"{dependency.index}")?
+      if for_host(capture.units[dependency.index]) {
+        plugins += [entry for entry in below.to_link if entry not in plugins]
+      } else if is_linkable(capture.units[dependency.index]) {
+        to_link += [entry for entry in below.to_link if entry not in to_link]
+      }
+    }
+    closures[f"{index}"] = Closure(to_link:, plugins:)
+  }
+  closures
+}
+
+pure envify(name: Str) -> Str {
+  name.upper().replace("-", with: "_")
+}
+
+pure base_env(settings: Settings, package: model.Package) -> Map[Str] {
+  var env = package.env
+  env["CARGO_MANIFEST_DIR"] = package.root
+  env["CARGO_MANIFEST_PATH"] = package.manifest_path
+  for entry in settings.config_env {
+    if entry.key not in env {
+      env[entry.key] = entry.value
+    }
+  }
+  env
+}
+
+pure result_file(names: Names) -> Str {
+  f"{names.dir}/run/result.json"
+}
+
+pure env_file(settings: Settings, names: Names) -> Str {
+  f"{env_dir(settings)}/{names.task}"
+}
+
+## Where the launcher records the inherited variables that each task read.
+export pure env_dir(settings: Settings) -> Path {
+  Path(settings.target_dir) / ".freight/env"
+}
+
+pure linker_for(capture: model.Capture, unit: model.BuildUnit) -> Str {
+  capture.linkers.get(if unit.platform == "" { capture.host } else { unit.platform }) ?? ""
+}
+
+pure compile_task(
+  capture: model.Capture, settings: Settings, index: Int, names: Map[Names], mode: Str, closure: Closure,
+  primary: Set[Str],
+) -> Result[make.MakeTask, Error] {
+  let units = capture.units
+  let unit = units[index]
+  let package = package_of(capture, unit)?
+  let own = names.get(f"{index}")?
+  let name = crate_name(unit.target)
+  let suffix = file_suffix(unit, own.hash)
+  let linker = linker_for(capture, unit)
+  let out_dir = f"{own.dir}/out"
+  let rustc = f"{capture.toolchain}/bin/rustc"
+
+  let externs = collect {
+    for dependency in unit.dependencies {
+      let other = units[dependency.index]
+      continue unless is_linkable(other)
+
+      let options = [
+        word for {word, set} in [
+          {word: "noprelude", set: dependency.noprelude}, {word: "nounused", set: dependency.nounused},
+        ] if set
+      ]
+      let prefix = if options.is_empty() { "" } else { options.join(",") + ":" }
+      for file in extern_files(unit, other, names.get(f"{dependency.index}")?)? {
+        yield @["--extern", f"{prefix}{dependency.extern_crate_name}={file}"]
+      }
+    }
+  }
+
+  let words = collect {
+    if settings.wrapper != "" {
+      yield settings.wrapper
+    }
+    yield @[rustc, "--crate-name", name]
+    if unit.target.edition != "2015" {
+      yield f"--edition={unit.target.edition}"
+    }
+    yield source_argument(capture, package, unit)
+    yield @["--error-format=json", "--json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent"]
+    for crate_type in unit.target.crate_types {
+      yield @["--crate-type", crate_type]
+    }
+    if has_metadata(unit) {
+      yield @["--emit=dep-info,metadata,link", "-Z", "embed-metadata=no"]
+    } else {
+      yield "--emit=dep-info,link"
+    }
+    if "proc-macro" in unit.target.kind or ("dylib" in unit.target.crate_types and unit.package not in primary) {
+      yield @["-C", "prefer-dynamic"]
+    }
+    yield @profile_words(capture, unit, mode)
+    yield @package.lints
+    yield @check_words(unit.profile)
+    for feature in unit.features {
+      yield @["--cfg", f"feature=\"{feature}\""]
+    }
+    let declared = [f"\"{feature}\"" for feature in package.features].join(", ")
+    yield @["--check-cfg", "cfg(docsrs,test)", "--check-cfg", f"cfg(feature, values({declared}))"]
+    yield @["-C", f"metadata={own.hash}"]
+    if suffix != "" {
+      yield @["-C", f"extra-filename={suffix}"]
+    }
+    if unit.profile.rpath {
+      yield @["-C", "rpath"]
+    }
+    yield @["--out-dir", out_dir]
+    if unit.platform != "" {
+      yield @["--target", unit.platform]
+    }
+    if linker != "" {
+      yield @["-C", f"linker={linker}"]
+    }
+    if unit.profile.strip != "none" {
+      yield @["-C", f"strip={unit.profile.strip}"]
+    }
+    for dir in search_dirs(units, index, names)? {
+      yield @["-L", f"dependency={dir}"]
+    }
+    if unit.platform != "" {
+      yield @["-L", f"dependency={artifact_dir(settings, "", unit.profile.name)?}/build/{package.name}/{own.hash}/out"]
+    }
+    yield @externs
+    if "proc-macro" in unit.target.kind {
+      yield @["--extern", "proc_macro"]
+    }
+    if true in [dependency.noprelude or dependency.nounused for dependency in unit.dependencies] {
+      yield @["-Z", "unstable-options"]
+    }
+    if ! package.local {
+      yield @["--cap-lints", "allow"]
+    }
+    yield @if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags }
+    yield "--force-warn=unused_crate_dependencies"
+  }
+
+  var env = base_env(settings, package)
+  env["CARGO_CRATE_NAME"] = name
+  if "bin" in unit.target.kind {
+    env["CARGO_BIN_NAME"] = unit.target.name
+  }
+  if unit.package in primary {
+    env["CARGO_PRIMARY_PACKAGE"] = "1"
+  }
+  for dependency in unit.dependencies {
+    if is_run(units[dependency.index]) {
+      env["OUT_DIR"] = names.get(f"{dependency.index}")?.dir + "/out"
+    }
+  }
+
+  let linked = link_outputs(unit, own)?
+  let dir = artifact_dir(settings, unit.platform, unit.profile.name)?
+  let uplift = if "bin" in unit.target.kind {
+    [launch.Uplift(from: linked[0], to: f"{dir}/{unit.target.name}")]
+  } else if index in capture.roots or "dylib" in unit.target.crate_types {
+    [
+      launch.Uplift(from: file, to: f"{dir}/{Path(file).name().replace(suffix, with: "")}")
+      for file in linked if ! file.ends_with(".rlib")
+    ]
+  } else {
+    []
+  }
+  let link_for = collect {
+    yield "all"
+    if "bin" in unit.target.kind {
+      yield @["bin", f"bin={unit.target.name}"]
+    }
+    if "cdylib" in unit.target.crate_types {
+      yield "cdylib"
+    }
+  }
+  let depfile = f"{out_dir}/{name}{suffix}.d"
+  let spec = launch.CompileSpec(
+    epoch: launch.LAUNCH_EPOCH,
+    kind: "compile",
+    unit: own.dir,
+    env_file: env_file(settings, own),
+    target_dir: settings.target_dir,
+    scripts: [
+      launch.ScriptUse(result: result_file(names.get(f"{entry}")?), own: units[entry].package == unit.package)
+      for entry in closure.to_link
+    ],
+    plugins: [result_file(names.get(f"{entry}")?) for entry in closure.plugins],
+    link_for:,
+    pass_libraries: ! ("bin" in unit.target.kind and package.has_lib) and ! is_script(unit),
+    depfile:,
+    uplift:,
+  )
+  let produced = if has_metadata(unit) { linked.push(metadata_output(unit, own)) } else { linked }
+  {
+    name: own.task,
+    outputs: [Path(file) for file in [f"{own.dir}/started", @produced, @[pair.to for pair in uplift]]],
+    inputs: [],
+    deps: [names.get(f"{dependency.index}")?.task for dependency in unit.dependencies],
+    argv: [settings.xsh, settings.launcher, "--", json.encode(spec)?, @words],
+    cwd: Path(compile_cwd(capture, package, unit)),
+    env: json.decode(json.encode(env)?)?.require(Record)?,
+    depfile: Path(f"{own.dir}/depfile"),
+    stamp: Path(f"{own.dir}/stamp"),
+  }
+}
+
+pure cfg_env(capture: model.Capture, unit: model.BuildUnit) -> Map[Str] {
+  let triple = if unit.platform == "" { capture.host } else { unit.platform }
+  var values: Map[List[Str]] = {feature: unit.features}
+  if unit.profile.debug_assertions {
+    values["debug_assertions"] = []
+  }
+  let none: List[Str] = []
+  for line in capture.cfgs.get(triple) ?? none {
+    let cut = line.split("=")
+    continue when cut[0] == "debug_assertions"
+
+    let known = values.get(cut[0]) ?? none
+    values[cut[0]] = if cut.len() == 1 { none } else { known.push(cut[1..].join("=").replace("\"", with: "")) }
+  }
+  var env: Map[Str] = {}
+  for entry in values {
+    env["CARGO_CFG_" + envify(entry.key)] = entry.value.join(",")
+  }
+  env
+}
+
+pure script_task(
+  capture: model.Capture, settings: Settings, index: Int, names: Map[Names], closure: Closure,
+) -> Result[make.MakeTask, Error] {
+  let units = capture.units
+  let unit = units[index]
+  let package = package_of(capture, unit)?
+  let own = names.get(f"{index}")?
+  let programs = [
+    names.get(f"{dependency.index}")?.dir for dependency in unit.dependencies
+    if is_script(units[dependency.index]) and ! is_run(units[dependency.index])
+  ]
+  if programs.len() != 1 {
+    return Err(GraphError.Unsupported(f"{package.name} runs {programs.len()} build scripts in one unit"))
+  }
+  let triple = if unit.platform == "" { capture.host } else { unit.platform }
+  let linker = linker_for(capture, unit)
+
+  var env = base_env(settings, package)
+  for entry in cfg_env(capture, unit) {
+    env[entry.key] = entry.value
+  }
+  for feature in unit.features {
+    env["CARGO_FEATURE_" + envify(feature)] = "1"
+  }
+  env["OUT_DIR"] = f"{own.dir}/out"
+  env["TARGET"] = triple
+  env["HOST"] = capture.host
+  env["DEBUG"] = if unit.profile.debuginfo == "none" { "false" } else { "true" }
+  env["OPT_LEVEL"] = unit.profile.opt_level
+  env["PROFILE"] = profile_dir(unit.profile.name)?
+  env["RUSTC"] = f"{capture.toolchain}/bin/rustc"
+  env["RUSTDOC"] = "rustdoc"
+  env["RUSTC_WRAPPER"] = settings.wrapper
+  env["CARGO_TRIM_PATHS_SCOPE"] = "none"
+  env["CARGO_TRIM_PATHS_REMAP"] = ""
+  let flags = if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags }
+  env["CARGO_ENCODED_RUSTFLAGS"] = flags.join("\u{1f}")
+  if linker != "" {
+    env["RUSTC_LINKER"] = linker
+  }
+  if package.links != "" {
+    env["CARGO_MANIFEST_LINKS"] = package.links
+  }
+
+  let metadata = collect {
+    for dependency in unit.dependencies {
+      let other = units[dependency.index]
+      let links = package_of(capture, other)?.links
+      if is_run(other) and links != "" {
+        yield launch.ScriptMetadata(links: envify(links), result: result_file(names.get(f"{dependency.index}")?))
+      }
+    }
+  }
+  let spec = launch.ScriptSpec(
+    epoch: launch.LAUNCH_EPOCH,
+    kind: "script",
+    unit: own.dir,
+    env_file: env_file(settings, own),
+    out_dir: f"{own.dir}/out",
+    target_dir: settings.target_dir,
+    library_path: f"{artifact_dir(settings, "", unit.profile.name)?}:{capture.libdirs.get(capture.host)?}",
+    metadata:,
+    plugins: [result_file(names.get(f"{entry}")?) for entry in closure.plugins],
+    local: package.local,
+    bins: package.bins,
+    has_cdylib: true in [
+      "cdylib" in other.target.crate_types for other in units if other.package == unit.package
+    ],
+  )
+  {
+    name: own.task,
+    outputs: [Path(f"{own.dir}/started"), Path(result_file(own))],
+    inputs: [],
+    deps: [names.get(f"{dependency.index}")?.task for dependency in unit.dependencies],
+    argv: [
+      settings.xsh, settings.launcher, "--", json.encode(spec)?, f"{programs[0]}/out/{crate_name(unit.target)}",
+    ],
+    cwd: Path(package.root),
+    env: json.decode(json.encode(env)?)?.require(Record)?,
+    depfile: Path(f"{own.dir}/depfile"),
+    stamp: Path(f"{own.dir}/stamp"),
+  }
+}
+
+pure check_paths(capture: model.Capture, settings: Settings) -> Result[Unit, Error] {
+  let roots = [package.value.root for package in capture.packages]
+  for dir in [settings.target_dir, capture.workspace_root, @roots] {
+    if rx"[\s:\\]".matches(dir) {
+      return Err(GraphError.Unsupported(f"a space, colon or backslash in the path {dir}"))
+    }
+  }
+}
+
+## The Buildlib tasks that build `capture`, in unit order.
+export pure build_tasks(capture: model.Capture, settings: Settings) -> Result[List[make.MakeTask], Error] {
+  if capture.version != model.CAPTURE_VERSION {
+    return Err(GraphError.Unsupported(f"capture version {capture.version}"))
+  }
+  check_paths(capture, settings)?
+  let order = build_order(capture.units)?
+  let modes = lto_modes(capture.units, capture.roots)
+  let names = unit_names(capture, settings, order, modes)?
+  let closures = script_closures(capture, order)?
+  let primary = set.from([capture.units[root].package for root in capture.roots])
+  collect {
+    for index, unit in capture.units {
+      let closure = closures.get(f"{index}")?
+      yield if is_run(unit) {
+        script_task(capture, settings, index, names, closure)?
+      } else {
+        compile_task(capture, settings, index, names, modes.get(f"{index}") ?? "", closure, primary)?
+      }
+    }
+  }
+}
