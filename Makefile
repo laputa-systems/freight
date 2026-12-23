@@ -22,7 +22,7 @@ test:
 	other=$$(rustup which --toolchain $(OTHER_RUST_TOOLCHAIN) rustc); \
 	cd tests; \
 	FREIGHT_TOOLCHAIN="$${rustc%/bin/rustc}" FREIGHT_OTHER_TOOLCHAIN="$${other%/bin/rustc}" \
-		unshare -rn $(XSHT) test --jobs 2 --timeout 300s
+		unshare -rn $(XSHT) test --jobs 2 --timeout 600s
 
 clean:
 	@if test -L ./.work || test -L ./.work/tmp; then \

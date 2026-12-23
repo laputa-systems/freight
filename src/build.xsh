@@ -43,6 +43,72 @@ proc rustc_version(rustc: Path, cache: Path) [fs, process, env, error] -> Result
   version
 }
 
+type SavedTask = {
+  name: Str,
+  outputs: List[Str],
+  deps: List[Str],
+  argv: List[Str],
+  cwd: Str,
+  env: Record,
+  depfile: Str,
+  stamp: Str,
+}
+
+type PlanKey = {key: Str}
+
+type SavedPlan = {key: Str, tasks: List[SavedTask]}
+
+pure saved(task: make.MakeTask) -> Result[SavedTask, Error] {
+  SavedTask(
+    name: task.name,
+    outputs: [file.display() for file in task.outputs],
+    deps: task.deps,
+    argv: make.argv_text(task.argv)?,
+    cwd: task.cwd.display(),
+    env: task.env,
+    depfile: task.depfile.display(),
+    stamp: task.stamp.display(),
+  )
+}
+
+pure restored(task: SavedTask) -> make.MakeTask {
+  {
+    name: task.name,
+    outputs: [Path(file) for file in task.outputs],
+    inputs: [],
+    deps: task.deps,
+    argv: [@task.argv],
+    cwd: Path(task.cwd),
+    env: task.env,
+    depfile: Path(task.depfile),
+    stamp: Path(task.stamp),
+  }
+}
+
+# The tasks of a capture. Planning costs more than every check of a build with nothing to do, so an unchanged plan is read back.
+proc planned_tasks(
+  capture_file: Path, capture: model.Capture, settings: graph.Settings, store: Path,
+) [fs, error] -> Result[List[make.MakeTask], Error] {
+  let planner = [capture_source.describe(entry.path)? for entry in fs.children(settings.launcher.parent())?]
+  let key = json.encode({
+    capture: capture_source.describe(path.absolute(capture_file)?)?,
+    planner: planner,
+    target_dir: settings.target_dir,
+    xsh: settings.xsh.display(),
+    wrapper: settings.wrapper,
+    config_env: settings.config_env,
+  })?
+  if store.exists()? {
+    let found = json.read(store)?
+    if found.require(PlanKey)?.key == key {
+      return [restored(task) for task in found.require(SavedPlan)?.tasks]
+    }
+  }
+  let tasks = graph.build_tasks(capture, settings)?
+  store.write_atomic(json.encode(SavedPlan(key:, tasks: [saved(task)? for task in tasks]))?)?
+  tasks
+}
+
 ## Drop the stamps of tasks that read an inherited variable whose value is now different.
 proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] -> Result[Unit, Error] {
   if ! dir.exists()? {
@@ -52,8 +118,11 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
   for task in tasks {
     continue unless task.name in recorded
 
+    let inputs = json.read(dir / task.name)?.require(List[launch.EnvInput])?
+    continue when inputs.is_empty()
+
     let explicit = json.decode(json.encode(task.env)?)?.require(Map[Str])?
-    for input in json.read(dir / task.name)?.require(List[launch.EnvInput])? {
+    for input in inputs {
       continue when input.name in explicit
 
       let current = env.get(input.name)
@@ -92,7 +161,7 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   if rustc_version(Path(capture.toolchain) / "bin/rustc", target / ".freight/rustc.json")? != capture.rustc_version {
     fail "the toolchain is not the one that was captured: capture again"
   }
-  let tasks = graph.build_tasks(capture, settings)?
+  let tasks = planned_tasks(capture_file, capture, settings, target / ".freight/plan.json")?
   forget_changed_env(tasks, graph.env_dir(settings))?
   if plan {
     print f"{make.plan_tasks(tasks)?.len()} tasks"
