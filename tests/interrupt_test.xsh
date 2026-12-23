@@ -61,6 +61,19 @@ test an_edit_during_a_compile_is_built_next_time { |ctx|
   }
 }
 
+test a_build_waits_for_another_build_of_the_same_directory { |ctx|
+  let project = builds.fixture(ctx, "plain")?
+  builds.capture(project, [])?
+  let state = builds.target(project, "freight") / ".freight"
+  state.mkdir(parents: true)?
+  let command = ["timeout", "3", @builds.freight_command(project)?]
+  let lock = fs.lock(state / "lock")?
+  test.ok(! process.run(process.command_argv("timeout", command))?.ok, "the build is still waiting")?
+  test.ok(! (builds.target(project, "freight") / "release/build").exists()?, "nothing runs while another build does")?
+  fs.unlock(lock)?
+  test.eq(builds.freight(project)?.exit_code, 0)?
+}
+
 test a_changed_manifest_needs_a_new_capture { |ctx|
   let project = builds.fixture(ctx, "members")?
   builds.capture(project, [])?
