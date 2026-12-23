@@ -1,4 +1,5 @@
 ##! Runs one task's compiler or build script. It adds what is known only when the task's build scripts have run, and records what the task read.
+use jobserver
 use launch_model as model
 
 ## A build script printed something that Cargo rejects.
@@ -163,10 +164,11 @@ proc child_env() [env, error] -> Result[Map[Bytes], Error] {
   var inherited: Map[Bytes] = {}
   for entry in env.entries()? {
     let name = entry.name.utf8()?
-    if name not in ["FREIGHT_JOBS", "FREIGHT_LIBRARY_PATH", "XSH_MODULE_PATH"] {
+    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "XSH_MODULE_PATH"] {
       inherited[name] = entry.value
     }
   }
+  inherited["CARGO_MAKEFLAGS"] = bytes.from_text(jobserver.makeflags(e"FREIGHT_JOBSERVER"?))
   inherited
 }
 
@@ -289,7 +291,8 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
 
   let stdout = run_dir / "stdout"
   let stderr = run_dir / "stderr"
-  let status = process.run(
+  let status = jobserver.run_with_token(
+    Path(e"FREIGHT_JOBSERVER"?),
     process.command_argv(program, [program], env: environment, env_clear: true, stdout:, stderr:),
   )?
   let printed = stdout.read_text()?
@@ -371,7 +374,8 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
 
   let argv = [@command, @search_words, @link_words, @flag_words]
   let messages = Path(spec.unit) / "messages"
-  let status = process.run(
+  let status = jobserver.run_with_token(
+    Path(e"FREIGHT_JOBSERVER"?),
     process.command_argv(argv[0], argv, env: environment, env_clear: true, stderr: messages),
   )?
   show_messages(messages)?

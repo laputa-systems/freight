@@ -7,7 +7,7 @@
 | Variable | Cargo | Freight | Why it is accepted |
 | --- | --- | --- | --- |
 | `CARGO` | path of the Cargo in use | unset | It names an executable that a Freight build must not reach. A build script or crate that reads it fails visibly. |
-| `CARGO_MAKEFLAGS` | jobserver of the build | unset | Freight has no jobserver. A build script reads its parallelism from `NUM_JOBS`. |
+| `CARGO_MAKEFLAGS` | jobserver of the build, as two descriptors | jobserver of the build, as a FIFO | Each build has its own. Tasks and compiler threads share the tokens in both. |
 | `SSL_CERT_DIR`, `SSL_CERT_FILE` | set by Cargo's bundled OpenSSL | inherited | Cargo sets them in its own process as a side effect. |
 | `SHLVL` | inherited | one higher | Freight starts through a shell bootstrap. |
 
@@ -23,4 +23,5 @@ The comparison also skips variables that exist only because the two recordings a
 ## Behaviour
 
 - A build with nothing to do prints no warnings from earlier compiles. Cargo repeats them.
-- A manifest, configuration or toolchain change needs a new capture. Freight stops when the toolchain is not the captured one; it does not notice a changed manifest or configuration file.
+- A manifest, configuration or toolchain change needs a new capture. Freight stops when a captured manifest, lockfile, configuration file or toolchain has changed. It does not notice a new target that Cargo would discover by its file name.
+- Freight's compiles do not reuse Kache entries that Cargo's compiles stored, or the reverse, because the `-C metadata` values differ.

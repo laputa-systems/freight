@@ -61,6 +61,42 @@ test an_edit_during_a_compile_is_built_next_time { |ctx|
   }
 }
 
+const KILLED_WRAPPER = r"""#!/bin/sh
+set -eu
+pool=${CARGO_MAKEFLAGS##*fifo:}
+case " $* " in
+  *" --crate-name numbers "*)
+    test -e "$ROOT/kill" || exec "$@"
+    dd if="$pool" bs=1 count=3 of="$ROOT/held" 2>/dev/null
+    rm "$ROOT/kill"
+    test "$VICTIM" = compiler || kill -s KILL "$PPID"
+    kill -s KILL $$ ;;
+  *" --crate-name greeting "*)
+    timeout 1 dd if="$pool" bs=1 count=9 of="$ROOT/free" 2>/dev/null || true
+    cat "$ROOT/free" >"$pool" ;;
+esac
+exec "$@"
+"""
+
+test a_killed_compiler_does_not_take_tokens_from_the_next_build { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  builds.capture(project, [])?
+  let wrapper = project.base / "wrapper.sh"
+  wrapper.write(KILLED_WRAPPER, mode: 0o755)
+  let command = ["timeout", "60", @builds.freight_command(project, ["--wrapper", wrapper.display()])?]
+  for victim in ["compiler", "compiler and launcher"] {
+    let _ = builds.target(project, "freight").remove()?
+    (project.root / "kill").write("")
+    env ({ROOT: project.root.display(), VICTIM: victim}) {
+      let killed = process.run(process.command_argv("timeout", command))?
+      test.ok(! killed.ok and killed.shell_code()? != 124, f"{victim}: the build fails without waiting")?
+      test.eq((project.root / "held").read_text()?, "+++", f"{victim}: tokens that are never returned")?
+      test.ok(process.run(process.command_argv("timeout", command))?.ok, f"{victim}: the next build")?
+      test.eq((project.root / "free").read_text()?, "+++", f"{victim}: tokens beside the task's own")?
+    }?
+  }
+}
+
 test a_build_waits_for_another_build_of_the_same_directory { |ctx|
   let project = builds.fixture(ctx, "plain")?
   builds.capture(project, [])?

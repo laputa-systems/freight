@@ -3,6 +3,7 @@ use c_build as make
 use capture_model as model
 use capture_source
 use graph
+use jobserver
 use launch_model as launch
 
 ## A build that cannot start.
@@ -137,7 +138,7 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
   }
 }
 
-## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks at once. `--plan` stops before running anything. A second build of the same directory waits for the first.
+## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks and compiler threads at once. `--plan` stops before running anything. A second build of the same directory waits for the first.
 cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan = false) {
   let ambient = ambient_env()?
   for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
@@ -169,7 +170,9 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
     print f"{make.plan_tasks(tasks)?.len()} tasks"
     exit 0
   }
-  env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
+  let pool = target / ".freight/jobserver"
+  jobserver.create(pool, jobs)?
+  env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
     make.run_tasks(tasks, jobs)?
   }
   print f"{tasks.len()} units are complete"

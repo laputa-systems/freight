@@ -114,7 +114,7 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
 # Variables that may differ, with the reason. `docs/differences.md` explains each one.
 const ACCEPTED_ENV = [
   {name: "CARGO", reason: "names an executable that a Freight build must not reach"},
-  {name: "CARGO_MAKEFLAGS", reason: "Freight has no jobserver"},
+  {name: "CARGO_MAKEFLAGS", reason: "names the jobserver of the build"},
   {name: "CARGO_TARGET_DIR", reason: "configures Cargo, set by the recording"},
   {name: "CARGO_BUILD_RUSTC_WRAPPER", reason: "configures Cargo, set by the recording"},
   {name: "CARGO_BUILD_JOBS", reason: "configures Cargo, set by the recording"},
