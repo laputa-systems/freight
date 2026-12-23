@@ -1,6 +1,7 @@
 ##! Builds a captured project with Buildlib. It never starts Cargo.
 use c_build as make
 use capture_model as model
+use capture_source
 use graph
 use launch_model as launch
 
@@ -76,6 +77,10 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
     }
   }
   let capture = json.read(capture_file)?.require(model.Capture)?
+  let edited = capture_source.changed(capture.sources)?
+  if ! edited.is_empty() {
+    fail f"changed since the capture: {edited.join(", ")}: capture again"
+  }
   let target = path.absolute(target_dir)?
   let settings = graph.Settings(
     target_dir: target.display(),

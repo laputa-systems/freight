@@ -1,7 +1,8 @@
 ##! The checked form of a captured build: Cargo's unit graph with what the graph leaves out.
+use capture_source
 
 ## The version of the capture document that this Freight reads and writes.
-export const CAPTURE_VERSION = 1
+export const CAPTURE_VERSION = 2
 
 ## One crate target of a package.
 export type Target = {
@@ -64,6 +65,7 @@ export type ConfigEnv = {value: Str, force: Bool}
 ## A captured build.
 export type Capture = {
   version: Int,
+  sources: List[capture_source.Source],
   toolchain: Str,
   rustc_version: Str,
   host: Str,

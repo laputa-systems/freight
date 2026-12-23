@@ -63,9 +63,14 @@ export proc cargo(project: Project, arguments: List[Str]) -> Result[recording.Re
   }
 }
 
+## The command that builds the last capture with Freight.
+export proc freight_command(project: Project, options: List[Str] = []) -> Result[List[Str], Error] {
+  script("build.xsh", [@options, (project.base / "capture.json").display(), target(project, "freight").display()])?
+}
+
 ## Record a Freight build of the last capture.
 export proc freight(project: Project) -> Result[recording.Recording, Error] {
-  let command = script("build.xsh", [(project.base / "capture.json").display(), target(project, "freight").display()])?
+  let command = freight_command(project)?
   env ({PATH: BUILD_PATH}) {
     recording.record(project.base / "freight.strace", project.base, command)?
   }

@@ -1,5 +1,6 @@
 ##! Runs Cargo once and writes the build it would do as a capture document. This is the only Freight program besides the recorder that starts Cargo.
 use capture_model as model
+use capture_source
 
 ## Input that Freight does not replay.
 error CaptureError = Unsupported | Malformed
@@ -364,8 +365,15 @@ cli main(toolchain: Path, project: Path, out: Path, ...cargo_args: List[Str]) {
     cfgs[triple] = [line for line in printed.lines() if line != "proc_macro"]
   }
 
+  let root = Path(metadata.workspace_root)
+  let manifests = [Path(package.manifest_path) for package in metadata.packages if package.source == null]
+  let cargo_home = Path(e"CARGO_HOME" ?? f"{e"HOME"?}/.cargo")
+  let deciding = [root / "Cargo.toml", root / "Cargo.lock", @manifests, @capture_source.config_files(path.absolute(project)?, cargo_home)]
+  let sources = [capture_source.describe(file)? for file in set.from(deciding)]
+
   let capture = model.Capture(
     version: model.CAPTURE_VERSION,
+    sources:,
     toolchain: toolchain.display(),
     rustc_version: version,
     host:,
