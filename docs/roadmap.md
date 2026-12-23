@@ -35,6 +35,10 @@ Accepted when:
 
 **Stop or go.** Go on to phase 1 when XSH builds correctly, a cold build is no more than 5% slower than Cargo with Kache, and a nothing-to-do build takes no longer than Cargo's or has a measured way to get there. Otherwise record why and stop, or wait for XSH's native compilation if planning time is the only obstacle.
 
+## After phase 0: confined build scripts
+
+Once phase 0 has reported, Stuff's roadmap has an approved [test of confined build actions](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#confined-build-actions-test). Freight's build scripts are its first user. The option belongs to Buildlib; Freight only declares what each script reads and writes.
+
 ## Later phases
 
 1. **Planning.** Read manifests and the lockfile and produce the same unit graph as Cargo, features included, for every fleet workspace.
