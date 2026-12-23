@@ -1,14 +1,13 @@
 use builds
 use recording
 
-type Case = {name: Str, arguments: List[Str], programs: List[Str]}
-
-const TRIPLE = "x86_64-unknown-linux-musl"
+type Case = {name: Str, for_target: Bool, programs: List[Str]}
 
 proc replays(ctx: TestContext, case: Case) -> Result[Unit, Error] {
   let project = builds.fixture(ctx, case.name)?
-  builds.capture(project, case.arguments)?
-  let pair = builds.both(project, case.arguments)?
+  let arguments = if case.for_target { ["--target", project.host] } else { [] }
+  builds.capture(project, arguments)?
+  let pair = builds.both(project, arguments)?
   let found = recording.compare(
     pair.cargo, builds.target(project, "cargo").display(), pair.freight, builds.target(project, "freight").display(),
   )?
@@ -18,7 +17,7 @@ proc replays(ctx: TestContext, case: Case) -> Result[Unit, Error] {
   test.eq(found.differences.len(), 0, "differences")?
   test.ok(found.compared > 0, "at least one run is compared")?
   test.eq([name for name in pair.freight.programs.keys() if Path(name).name() == "cargo"], [], "cargo runs")?
-  let dir = if case.arguments.is_empty() { "release" } else { TRIPLE + "/release" }
+  let dir = if case.for_target { project.host + "/release" } else { "release" }
   for name in case.programs {
     let theirs = builds.target(project, "cargo") / dir / name
     let ours = builds.target(project, "freight") / dir / name
@@ -29,27 +28,27 @@ proc replays(ctx: TestContext, case: Case) -> Result[Unit, Error] {
 }
 
 test plain_binary { |ctx|
-  replays(ctx, {name: "plain", arguments: [], programs: ["plain"]})?
+  replays(ctx, {name: "plain", for_target: false, programs: ["plain"]})?
 }
 
 test workspace { |ctx|
-  replays(ctx, {name: "members", arguments: [], programs: ["app", "second-app"]})?
+  replays(ctx, {name: "members", for_target: false, programs: ["app", "second-app"]})?
 }
 
 test build_scripts { |ctx|
-  replays(ctx, {name: "script", arguments: [], programs: ["app"]})?
+  replays(ctx, {name: "script", for_target: false, programs: ["app"]})?
 }
 
 test build_scripts_for_a_target { |ctx|
-  replays(ctx, {name: "script", arguments: ["--target", TRIPLE], programs: ["app"]})?
+  replays(ctx, {name: "script", for_target: true, programs: ["app"]})?
 }
 
 test proc_macro_and_a_package_built_twice { |ctx|
-  replays(ctx, {name: "macros", arguments: [], programs: ["app"]})?
+  replays(ctx, {name: "macros", for_target: false, programs: ["app"]})?
 }
 
 test host_and_target_split { |ctx|
-  replays(ctx, {name: "macros", arguments: ["--target", TRIPLE], programs: ["app"]})?
+  replays(ctx, {name: "macros", for_target: true, programs: ["app"]})?
 }
 
 test comparison_finds_a_changed_flag_variable_directory_and_missing_run { |ctx|
@@ -72,4 +71,15 @@ test comparison_finds_a_changed_flag_variable_directory_and_missing_run { |ctx|
   let empty = recording.Recording(programs: {}, steps: [], exit_code: 0)
   test.eq([row.what for row in recording.compare(built, dir, empty, dir)?.differences], ["runs"])?
   test.eq([row.what for row in recording.compare(empty, dir, built, dir)?.differences], ["runs"])?
+}
+
+test recording_drops_variables_that_are_not_listed { |ctx|
+  let project = builds.fixture(ctx, "script")?
+  let built = env ({FREIGHT_UNLISTED: "unlisted-value", FREIGHT_FIXTURE_MODE: "special"}) {
+    builds.cargo(project, [])?
+  }?
+  test.ok(built.steps.len() > 0, "runs are recorded")?
+  test.ok(true in ["FREIGHT_FIXTURE_MODE" in step.env for step in built.steps], "a listed variable is recorded")?
+  test.ok("unlisted" not in json.encode(built)?.lower(), "an unlisted variable is not")?
+  test.ok(! (project.base / "cargo.strace").exists()?, "the trace is removed")?
 }

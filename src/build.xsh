@@ -96,5 +96,5 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
     make.run_tasks(tasks, jobs)?
   }
-  print f"built {tasks.len()} units"
+  print f"{tasks.len()} units are complete"
 }

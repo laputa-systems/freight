@@ -8,7 +8,7 @@ export error BuildsError = Failed
 const BUILD_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 ## A fixture's copy with the two target directories that build it.
-export type Project = {base: Path, root: Path, toolchain: Path}
+export type Project = {base: Path, root: Path, toolchain: Path, host: Str}
 
 ## Cargo's recording and Freight's for the same state of a project.
 export type Pair = {cargo: recording.Recording, freight: recording.Recording}
@@ -18,7 +18,11 @@ export proc fixture(ctx: TestContext, name: Str) -> Result[Project, Error] {
   let base = test.temp_dir(ctx, name:)?
   let root = base / name
   let _ = fs.copy_tree(fs.gitroot()? / "fixtures" / name, root)?
-  Project(base:, root:, toolchain: Path(env.get("FREIGHT_TOOLCHAIN")?))
+  let toolchain = Path(env.get("FREIGHT_TOOLCHAIN")?)
+  let rustc = toolchain / "bin/rustc"
+  let version = run.text $rustc -vV
+  let hosts = [line.replace("host: ", with: "") for line in version.lines() if line.starts_with("host: ")]
+  Project(base:, root:, toolchain:, host: hosts[0])
 }
 
 proc script(name: Str, arguments: List[Str]) -> Result[List[Str], Error] {

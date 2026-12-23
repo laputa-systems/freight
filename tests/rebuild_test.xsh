@@ -1,6 +1,12 @@
 use builds
 use recording
 
+proc rebuilds(project: builds.Project, label: Str) -> Result[Unit, Error] {
+  let pair = builds.both(project, [])?
+  test.ok(recording.units_run(pair.cargo).len() > 0, f"{label}: Cargo runs a unit")?
+  builds.same_units(pair, label)?
+}
+
 test source_edits_rebuild_the_crate_and_its_dependents { |ctx|
   let project = builds.fixture(ctx, "members")?
   builds.capture(project, [])?
@@ -25,24 +31,24 @@ test build_script_inputs_rebuild_what_reads_them { |ctx|
   builds.same_units(builds.both(project, [])?, "no change")?
 
   (project.root / "native/data/two.txt").write("changed\n")
-  builds.same_units(builds.both(project, [])?, "a file in a watched directory")?
+  rebuilds(project, "a file in a watched directory")?
   (project.root / "native/data/three.txt").write("new\n")
-  builds.same_units(builds.both(project, [])?, "a new file in a watched directory")?
+  rebuilds(project, "a new file in a watched directory")?
   (project.root / "native/data/one.txt").remove()?
-  builds.same_units(builds.both(project, [])?, "a file removed from a watched directory")?
+  rebuilds(project, "a file removed from a watched directory")?
   (project.root / "whole/settings.txt").write("changed\n")
-  builds.same_units(builds.both(project, [])?, "a package file, with no rerun instruction")?
+  rebuilds(project, "a package file, with no rerun instruction")?
   (project.root / "whole/new.txt").write("new\n")
-  builds.same_units(builds.both(project, [])?, "a new package file, with no rerun instruction")?
+  rebuilds(project, "a new package file, with no rerun instruction")?
   let script = project.root / "native/build.rs"
   script.write(script.read_text()? + "\n// changed\n")
-  builds.same_units(builds.both(project, [])?, "a build script")?
+  rebuilds(project, "a build script")?
 
   env ({FREIGHT_FIXTURE_MODE: "special"}) {
-    builds.same_units(builds.both(project, [])?, "a variable that a build script declared")?
+    rebuilds(project, "a variable that a build script declared")?
     builds.same_units(builds.both(project, [])?, "the same variable again")?
   }
-  builds.same_units(builds.both(project, [])?, "the variable unset")?
+  rebuilds(project, "the variable unset")?
 }
 
 test variables_read_by_a_crate_rebuild_it { |ctx|
@@ -67,8 +73,8 @@ test features_flags_and_toolchain_rebuild { |ctx|
   test.eq(recording.units_run(fewer.cargo).len(), 1)?
   builds.same_units(fewer, "features")?
 
-  (project.root / ".cargo").mkdir()?
-  (project.root / ".cargo/config.toml").write("[target.x86_64-unknown-linux-musl]\nrustflags = [\"-Cdebug-assertions=on\"]\n")
+  let config = project.root / ".cargo/config.toml"
+  config.write(config.read_text()? + f"\n[target.{project.host}]\nrustflags = [\"-Cdebug-assertions=on\"]\n")
   builds.capture(project, [])?
   let flags = builds.both(project, [])?
   test.eq(recording.units_run(flags.cargo).len(), 1)?
