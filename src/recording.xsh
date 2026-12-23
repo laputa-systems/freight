@@ -1,6 +1,6 @@
 ##! Records the programs a build starts, and compares two recorded builds unit by unit.
 
-## A trace or a recording that cannot be read back exactly.
+## A recording that cannot be compared.
 export error RecordError = Malformed
 
 # The only inherited variables a recorded build sees, so that a trace never holds a credential.
@@ -13,22 +13,13 @@ const PASSED = [
 ## One compiler or build-script run.
 export type Step = {program: Str, argv: List[Str], env: Map[Str], cwd: Str}
 
-pure json_text(quoted: Str) -> Result[Str, Error] {
-  let parts = [
-    rx"\\([0-7]{1,3})".replace(part.replace("\\v", with: "\\13"), with: "\\u{$1}") for part in quoted.split("\\\\")
-  ]
-  var text = parts.join("\\\\")
-  for {from, to} in [{from: "\\u{37}", to: "\\u001f"}, {from: "\\u{33}", to: "\\u001b"}, {from: "\\u{13}", to: "\\u000b"}] {
-    text = text.replace(from, with: to)
-  }
-  if "\\u{" in text {
-    return Err(RecordError.Malformed("an escape other than ESC, VT or US in a traced string"))
-  }
-  text
-}
-
+# strace -xx writes every byte of a string as `\xNN`, so a quote or bracket is always strace's own.
 pure words(list: Str) -> Result[List[Str], Error] {
-  json.decode(json_text(list)?)?.require(List[Str])
+  collect {
+    for index, part in list.split("\"") {
+      yield part.replace("\\x", with: "%").percent_decode()? when index % 2 == 1
+    }
+  }
 }
 
 pure environment(pairs: List[Str]) -> Map[Str] {
@@ -60,10 +51,10 @@ export type Difference = {key: Str, what: Str, reference: Str, freight: Str}
 ## The outcome of a comparison.
 export type Comparison = {compared: Int, differences: List[Difference]}
 
-## Run `command` in `cwd` under strace. `trace` is a scratch file; it is removed.
+## Run `command` in `cwd` under strace. `trace` is a scratch file; it is removed once it has been read.
 export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env, error] -> Result[Recording, Error] {
   let argv = [
-    "strace", "-f", "-qq", "--seccomp-bpf", "-v", "-s", "4000000", "-e", "trace=execve,chdir", "-e", "signal=none",
+    "strace", "-f", "-qq", "--seccomp-bpf", "-v", "-xx", "-s", "4000000", "-e", "trace=execve,chdir", "-e", "signal=none",
     "-e", "status=successful", "-o", trace.display(), "--", @command,
   ]
   var passed: Map[Bytes] = {}
@@ -74,7 +65,6 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
     }
   }
   let status = process.run(process.command_argv("strace", argv, cwd:, env: passed, env_clear: true))?
-  defer { trace.remove()? }
 
   var directories: Map[Str] = {}
   var programs: Map[Int] = {}
@@ -82,26 +72,26 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
   for line in trace.lines()? {
     let pid = line.words()[0]
     if " chdir(\"" in line {
-      directories[pid] = words("[" + line.split("chdir(")[1].split(")")[0] + "]")?[0]
+      directories[pid] = words(line)?[0]
       continue
     }
     if " execve(\"" not in line {
       continue
     }
-    let call = line.split(" execve(")[1..].join(" execve(")
-    let sections = call.split(", [\"")
-    let program = words("[" + sections[0] + "]")?[0]
+    let sections = line.split(", [")
+    let program = words(sections[0])?[0]
     programs[program] = (programs.get(program) ?? 0) + 1
     let name = Path(program).name()
     if sections.len() != 3 or ! (name in ["rustc", "kache"] or name.starts_with("build_script_")) {
       continue
     }
-    let argv_words = words("[\"" + sections[1])?
-    let step_env = environment(words("[\"" + sections[2].split("]) = 0")[0] + "]")?)
+    let argv_words = words(sections[1])?
+    let step_env = environment(words(sections[2])?)
     if is_compiler_run(argv_words, step_env, Path(program)) or is_script_run(Path(program)) {
       steps += [Step(program:, argv: argv_words, env: step_env, cwd: directories.get(pid) ?? cwd.display())]
     }
   }
+  trace.remove()?
   Recording(programs:, steps:, exit_code: status.shell_code()?)
 }
 

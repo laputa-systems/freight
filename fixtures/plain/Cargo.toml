@@ -2,7 +2,7 @@
 name = "plain"
 version = "1.2.3-beta.4"
 edition = "2024"
-description = "Prints what it was compiled with"
+description = "Prints what it was compiled with: \"café\", [100%]\nand a second line"
 authors = ["Freight <freight@example.invalid>", "Second Author"]
 license = "Apache-2.0"
 rust-version = "1.85"
