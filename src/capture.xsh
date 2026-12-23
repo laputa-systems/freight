@@ -363,6 +363,16 @@ cli main(toolchain: Path, project: Path, out: Path, ...cargo_args: List[Str]) {
     let crate_types = [word for name in QUERIED_CRATE_TYPES for word in ["--crate-type", name]]
     let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg
     cfgs[triple] = [line for line in printed.lines() if line != "proc_macro"]
+    let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names
+    for unit in units {
+      continue unless (if unit.platform == "" { host } else { unit.platform }) == triple
+
+      for crate_type in unit.target.crate_types {
+        if f"unsupported crate type `{crate_type}`" in probe.stderr {
+          fail f"unsupported: {unit.target.name} is a {crate_type}, which {triple} cannot produce"
+        }
+      }
+    }
   }
 
   let root = Path(metadata.workspace_root)
