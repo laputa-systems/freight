@@ -51,6 +51,18 @@ test host_and_target_split { |ctx|
   replays(ctx, {name: "macros", for_target: true, programs: ["app"]})?
 }
 
+test compiler_messages_are_shown { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  builds.capture(project, [])?
+  let source = project.root / "numbers/src/lib.rs"
+  source.write(source.read_text()? + "\nfn never_called() {}\n")
+  let arguments = builds.freight_command(project)?[1..]
+  let built = run.capture --text sh @arguments
+  test.ok(built.status.ok, built.stderr)?
+  test.ok("never_called" in built.stderr, "the warning is shown")?
+  test.ok("no-newline" not in built.stderr, built.stderr)?
+}
+
 test comparison_finds_a_changed_flag_variable_directory_and_missing_run { |ctx|
   let project = builds.fixture(ctx, "plain")?
   let dir = builds.target(project, "cargo").display()

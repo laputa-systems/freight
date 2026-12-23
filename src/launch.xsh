@@ -248,7 +248,7 @@ proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
     }
     let text = json.decode(line)?.require(Message)?.rendered ?? ""
     if text != "" {
-      eprint --no-newline $text
+      eprint f"{text.trim_end()}\n"
     }
   }
 }
