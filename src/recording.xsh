@@ -5,7 +5,7 @@ export error RecordError = Malformed
 
 # The only inherited variables a recorded build sees, so that a trace never holds a credential.
 const PASSED = [
-  "PATH", "HOME", "LANG", "TMPDIR", "RUSTC", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_JOBS",
+  "PATH", "HOME", "XDG_CACHE_HOME", "RUNNER_TEMP", "LANG", "TMPDIR", "RUSTC", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_JOBS",
   "XSH_MODULE_PATH", "FREIGHT_FIXTURE_MODE", "FREIGHT_FIXTURE_AMBIENT", "KACHE_CACHE_DIR", "KACHE_CONFIG",
   "KACHE_HOST_CONFIG", "KACHE_RUNTIME_DIR", "KACHE_SOCKET_PATH",
 ]
