@@ -2,7 +2,7 @@
 
 ## Status
 
-**Phase 0 is measured and does not pass** (2026-12-24). Freight builds Forge's tool, Kache and XSH correctly without Cargo, but a cold XSH build is 35% slower than Cargo's, and the limit is 5%. The work stops here. It continues only if the owner decides so; the [result](#phase-0-result) says where the time goes and what [pipelining](#what-pipelining-needs) would need.
+**Freight continues, as performance work on the replay engine** (owner, 2026-12-24). Freight builds Forge's tool, Kache and XSH correctly without Cargo, but a cold XSH build is 35% slower than Cargo's, and the limit is 5%. The owner reads that [result](#phase-0-result) as a first version that is not fast enough, not as a reason to stop. The gates stay as they are, and phase 1 starts only when they pass. The order of work is in [Closing the gap](#closing-the-gap). No part of it has started.
 
 Phase 0 took over the build-graph experiment that Forge's [research plan](https://github.com/laputa-systems/forge/blob/main/docs/rust-stack-research.md) describes as lane C. The later phases are a direction, not approved work.
 
@@ -35,7 +35,7 @@ Accepted when:
 4. Editing a source file, a build-script input, a feature, a compiler flag or the toolchain rebuilds what Cargo rebuilds, and an interrupted build leaves nothing that is later taken as complete.
 5. Cold, one-edit and nothing-to-do builds are measured against Cargo with Kache, on the same commit and store state.
 
-**Stop or go.** Go on to phase 1 when XSH builds correctly, a cold build is no more than 5% slower than Cargo with Kache, and a nothing-to-do build takes no longer than Cargo's or has a measured way to get there. Otherwise record why and stop, or wait for XSH's native compilation if planning time is the only obstacle.
+**Going on to phase 1** needs a correct XSH build, a cold and a one-edit build no more than 5% slower than Cargo with Kache, and a nothing-to-do build that takes no longer than Cargo's.
 
 ## Phase 0 result
 
@@ -96,6 +96,27 @@ Buildlib's `run_tasks` treats a task as one step: its dependents start when its 
 - **Size.** An estimate: 80 to 120 lines in `c_build.xsh` with tests for each rule above, and about 50 lines in Freight.
 
 Pipelining alone does not reach the 5% limit on these figures. It also needs the token handover, and the unexplained CPU time must turn out to be host load. The prototype branch holds the handover as a patch for Buildlib.
+
+## Closing the gap
+
+The baseline is `main`, which holds the whole replay engine. In this order, except that the benchmark and the scheduler work can run side by side:
+
+1. **Measure again under control.** Run Cargo, Cargo without pipelining, Freight, and Freight with the token handover on a quiet host. Use the same commit, toolchain, job count and memory limit, and an empty Kache store for each build. Take turns between the four and do at least three rounds; one round takes about 65 minutes at the times above. Record when each unit was ready, started and ended, how many tokens were in use, CPU cycles, instructions, and memory and I/O stalls. This settles the 102 s that are unexplained: the instructions match, so either the cycles do too and the clock or the host made the difference, or something in Freight's process setup costs cycles.
+2. **Token handover** (FRT-5), in Buildlib, starting from the prototype branch. Token counts stay exact when a task fails or the build is interrupted, and rustc and C compilers still share the pool.
+3. **Pipelining** (FRT-1). Buildlib owns the early output as a general kind of dependency. Freight owns what it means for rustc.
+4. **Safe stamps and stopping the compilers** (FRT-2, FRT-3).
+5. **Order of tasks and memory**, once there are traces from step 1. Weigh each unit by the time it took in an earlier build instead of by the number of units that wait for it, and compare that with Cargo's order. Limit what runs together by memory only if the traces show pressure.
+6. **Repeated configuration probes and build-script reuse**, last. Reuse needs confined scripts and its own decision.
+
+One lane owns Buildlib's `run_tasks` at a time, and the C builds that use it keep their results and speed. Use the fixtures and made-up task graphs while changing the scheduler, Kache to check a change, and XSH to decide. No second executor, no other cache, no distributed builds, and no dependency resolution yet. Waiting for XSH's native compilation is not a plan here, because planning time is not the obstacle.
+
+| Build, compared with Cargo | Needed for phase 1 | Aim after that |
+| --- | ---: | ---: |
+| Cold | at most 1.05 | 0.90 |
+| One edit | at most 1.05 | 0.80 |
+| Nothing to do | at most 1.00 | 0.50 |
+
+The aims are goals and not forecasts. The limit for one edit is new: phase 0 only measured it, at 1.06 and 1.16.
 
 ## After phase 0: confined build scripts
 
