@@ -2,6 +2,7 @@
 use c_build as make
 use capture_model as model
 use capture_source
+use confine as confinement
 use graph
 use jobserver
 use launch_model as launch
@@ -138,8 +139,8 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
   }
 }
 
-## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks and compiler threads at once. `--plan` stops before running anything. A second build of the same directory waits for the first.
-cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan = false) {
+## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks and compiler threads at once. `--plan` stops before running anything. `--confine` names Buildlib's `confined_task.xsh` and runs every build script with access only to its declared paths. A second build of the same directory waits for the first.
+cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan = false, confine: Str = "") {
   let ambient = ambient_env()?
   for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
     if name in ambient {
@@ -173,7 +174,12 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   let pool = target / ".freight/jobserver"
   jobserver.create(pool, jobs)?
   env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
-    make.run_tasks(tasks, jobs)?
+    let host = confinement.Host(
+      xsh: settings.xsh, launcher: settings.launcher, toolchain: Path(capture.toolchain), pool:,
+      temporary: Path(e"TMPDIR" ?? "/tmp"),
+    )
+    let scripts = if confine == "" { null } else { confinement.scripts(tasks, host, Path(confine))? }
+    make.run_tasks(tasks, jobs, confinement: scripts)?
   }
   print f"{tasks.len()} units are complete"
 }
