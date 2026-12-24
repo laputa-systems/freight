@@ -2,9 +2,9 @@
 
 ## Status
 
-**Phase 0 is finished: every gate passes** (2026-12-24). Freight builds Forge's tool, Kache and XSH correctly without Cargo, and it builds XSH as fast as Cargo with Kache does, cold and after one edit. The first version was 35% slower; [the result](#phase-0-result) says what closed the gap. The gates no longer hold back phase 1, which starts when the owner approves it. What is left to make replay faster is in [Going faster](#going-faster).
+**Phase 0 is finished: every gate passes** (2026-12-24). Freight builds Forge's tool, Kache and XSH correctly without Cargo, and it builds XSH as fast as Cargo with Kache does, cold and after one edit. The first version was 35% slower; [the result](#phase-0-result) says what closed the gap. [Phase 1](#phase-1-planning), planning without Cargo, started the same day with the owner's approval. What is left to make replay faster is in [Going faster](#going-faster).
 
-Phase 0 took over the build-graph experiment that Forge's [research plan](https://github.com/laputa-systems/forge/blob/main/docs/rust-stack-research.md) describes as lane C. The later phases are a direction, not approved work.
+Phase 0 took over the build-graph experiment that Forge's [research plan](https://github.com/laputa-systems/forge/blob/main/docs/rust-stack-research.md) describes as lane C. The phases after phase 1 are a direction, not approved work.
 
 ## Facts it starts from
 
@@ -79,7 +79,25 @@ The compilers did the same work from the start. Freight kept too few of them run
 
 Before the shared token pool, every rustc started up to 32 threads and one compile spent 162 to 183 s in the kernel. The pool brought that to 3 s.
 
+## Phase 1: planning
+
+Approved by the owner on 2026-12-24. Read a workspace's manifests and lockfile and produce the graph that Cargo would, so that a build and a changed manifest need no Cargo.
+
+One workspace at a time, smallest first: Crabc, Forge, Kache, XSH. A workspace is done before the next starts.
+
+Accepted for a workspace when:
+
+1. The units, features, profiles, targets, host and target split and dependency edges are the same as in Cargo's `--unit-graph` for the same toolchain, manifests and lockfile, and stay the same after an edit to a feature, a dependency table and a profile. Tests run Cargo as the reference; the build path never starts it.
+2. A manifest key, lockfile version or `cfg` that Freight does not know is an error that names it.
+3. The locked packages are fetched and their checksums verified without Cargo. The download belongs in Buildlib, as the [charter](charter.md) says.
+4. Planning and building with nothing to do takes no longer than Cargo's build with nothing to do. For XSH that leaves 9 ms, so a finished plan is kept and only checked for changed inputs.
+
+Phase 1 ends when one real build job of a fleet repository runs on Freight without Cargo and gives the same result. The owner decides on that switch.
+
+Not part of it: choosing versions, changing a lockfile, publishing, and keys no fleet workspace uses.
+
 ## Going faster
+
 
 In this order:
 
@@ -108,7 +126,6 @@ Stuff's roadmap approved a [test of confined build actions](https://github.com/l
 
 ## Later phases
 
-1. **Planning.** Read manifests and the lockfile and produce the same unit graph as Cargo, features included, for every fleet workspace.
-2. **Resolution.** Write and update the lockfile.
-3. **Adoption.** `build`, `test` and `clippy` for one repository at a time, with its Cargo path removed.
-4. **Self-hosting.** XSH built by Freight on a released XSH.
+1. **Resolution.** Write and update the lockfile.
+2. **Adoption.** `build`, `test` and `clippy` for one repository at a time, with its Cargo path removed.
+3. **Self-hosting.** XSH built by Freight on a released XSH.
