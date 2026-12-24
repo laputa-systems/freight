@@ -12,7 +12,7 @@ export type ScriptUse = {result: Str, own: Bool}
 ## A finished file and the name it also gets in the profile directory.
 export type Uplift = {from: Str, to: Str}
 
-## What the launcher needs besides the rustc command. `depfile` is the file rustc writes; the launcher writes its own for Buildlib beside the stamp.
+## What the launcher needs besides the rustc command. `depfile` is the file rustc writes; the launcher writes its own for Buildlib beside the stamp. `early_signal` is the FIFO that takes one byte when the metadata is written, or empty when nothing waits for that.
 export type CompileSpec = {
   epoch: Int,
   kind: Str,
@@ -25,6 +25,7 @@ export type CompileSpec = {
   pass_libraries: Bool,
   depfile: Str,
   uplift: List[Uplift],
+  early_signal: Str,
 }
 
 ## A dependency's `links` name and the result that holds its metadata.
