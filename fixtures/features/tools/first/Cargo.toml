@@ -1,0 +1,12 @@
+[package]
+name = "first-tool"
+version = "0.1.0"
+edition = "2015"
+default-run = "chosen"
+
+[[bin]]
+name = "chosen"
+path = "src/bin/chosen.rs"
+
+[dependencies]
+base = { path = "../../base", features = ["two"] }

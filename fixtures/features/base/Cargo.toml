@@ -1,0 +1,17 @@
+[package]
+name = "base"
+version = "0.4.0"
+edition = "2024"
+links = "base"
+build = "make/script.rs"
+
+[lib]
+name = "base_library"
+crate-type = ["rlib"]
+
+[features]
+default = ["one"]
+one = []
+two = ["one"]
+three = []
+test-only = []

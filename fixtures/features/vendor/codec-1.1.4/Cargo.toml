@@ -1,0 +1,15 @@
+[package]
+name = "codec"
+version = "1.1.4"
+edition = "2021"
+links = "codec"
+readme = false
+
+[features]
+default = ["std"]
+std = ["alloc", "wide?/std"]
+alloc = []
+tables = ["wide/tables"]
+
+[dependencies]
+wide = { version = "1.0.0", optional = true }

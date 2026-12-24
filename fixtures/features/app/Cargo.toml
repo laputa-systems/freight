@@ -1,0 +1,47 @@
+[package]
+name = "feature-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Every way to turn on a feature"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "needs-extra"
+path = "src/extra.rs"
+required-features = ["extra", "base/two"]
+
+[[bin]]
+name = "listed"
+
+[features]
+default = ["std"]
+std = ["base/two", "codec?/std"]
+extra = ["dep:codec", "shapes"]
+table = ["codec/tables"]
+
+[dependencies]
+base.workspace = true
+codec = { workspace = true, optional = true }
+old-codec = { package = "codec", version = "0.3", features = ["legacy"] }
+shapes = { version = "2", optional = true }
+name-macro = { path = "../name-macro" }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+unix-only = "=0.2.5"
+
+[target.'cfg(any(windows, target_arch = "wasm32"))'.dependencies]
+windows-only = "0.0.3"
+
+[target.aarch64-unknown-linux-musl.dependencies]
+shapes = { version = ">=2.0, <3", features = ["round"] }
+
+[build-dependencies]
+base = { path = "../base", features = ["three"] }
+
+[dev-dependencies]
+base = { path = "../base", features = ["test-only"] }
