@@ -1,0 +1,10 @@
+[package]
+name = "greeting"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+numbers = { path = "../numbers" }
+
+[lints]
+workspace = true

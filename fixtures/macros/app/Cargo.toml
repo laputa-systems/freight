@@ -1,0 +1,11 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+answer-macro = { path = "../answer-macro" }
+shared = { path = "../shared", features = ["target-side"] }
+
+[build-dependencies]
+shared = { path = "../shared", features = ["host-side"] }

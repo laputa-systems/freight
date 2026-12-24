@@ -1,0 +1,27 @@
+# Accepted differences from Cargo
+
+`src/compare.xsh` compares every rustc and build-script run of a Cargo build with Freight's: arguments, environment and working directory. It reports any difference that is not listed here. The reference is the Cargo of the captured toolchain.
+
+## Environment
+
+| Variable | Cargo | Freight | Why it is accepted |
+| --- | --- | --- | --- |
+| `CARGO` | path of the Cargo in use | unset | It names an executable that a Freight build must not reach. A build script or crate that reads it fails visibly. |
+| `CARGO_MAKEFLAGS` | jobserver of the build, as two descriptors | jobserver of the build, as a FIFO | Each build has its own. Tasks and compiler threads share the tokens in both. |
+| `SSL_CERT_DIR`, `SSL_CERT_FILE` | set by Cargo's bundled OpenSSL | inherited | Cargo sets them in its own process as a side effect. |
+| `SHLVL` | inherited | one higher | Freight starts through a shell bootstrap. |
+
+The comparison also skips variables that exist only because the two recordings are started differently: `PWD`, `XSH_MODULE_PATH`, `CARGO_TARGET_DIR`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_JOBS`, and `RUSTC` where a compile inherits it.
+
+## Arguments
+
+| Argument | Difference | Why it is accepted |
+| --- | --- | --- |
+| `-C metadata`, `-C extra-filename` and unit directories | other hash values | They only have to be unique and stable. Freight uses one hash of its own for both. The comparison replaces each hash with the name of its unit, so a reference to the wrong unit is still reported. |
+| `-L dependency=` | other order between neighbouring entries | rustc finds a crate in them by its hash, not by position. |
+
+## Behaviour
+
+- A build with nothing to do prints no warnings from earlier compiles. Cargo repeats them.
+- A manifest, configuration or toolchain change needs a new capture. Freight stops when a captured manifest, lockfile, configuration file or toolchain has changed. It does not notice a new target that Cargo would discover by its file name.
+- Freight's compiles do not reuse Kache entries that Cargo's compiles stored, or the reverse, because the `-C metadata` values differ.
