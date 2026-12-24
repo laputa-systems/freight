@@ -6,7 +6,7 @@ Next: 6
 - **Area:** scheduling, Buildlib `c_build.xsh`
 - **Where:** `run_tasks` in Buildlib; `src/launch.xsh` and `src/graph.xsh`
 - **Problem:** Cargo starts a crate as soon as the metadata of its dependencies exists. Freight waits until the whole dependency is compiled. On XSH this costs Cargo itself 10% when it is turned off.
-- **Recommendation:** If the owner decides to continue Freight, implement the [early output](docs/roadmap.md#what-pipelining-needs) in Buildlib.
+- **Recommendation:** Implement the [early output](docs/roadmap.md#what-pipelining-needs) in Buildlib.
 - **Fix with:** none
 - **Effort:** L
 
@@ -15,7 +15,7 @@ Next: 6
 - **Area:** scheduling, Buildlib `c_build.xsh`
 - **Where:** `run_tasks` in Buildlib; `run_with_token` in `src/jobserver.xsh`
 - **Problem:** The launcher returns its token to the shared pool when its command ends, and a compiler that already runs takes it. In a cold XSH build a binary that was ready at 276 s started at 454 s.
-- **Recommendation:** If the owner decides to continue Freight, start from the [`prototype/token-handover`](https://github.com/laputa-systems/freight/tree/prototype/token-handover) branch. Its Buildlib patch lets `run_tasks` hold the tokens and starts the longest chain of dependents first. It made the build 11% instead of 23% slower than Cargo without pipelining. Add tests for one slot, a failing task and the token count at the end.
+- **Recommendation:** Start from the [`prototype/token-handover`](https://github.com/laputa-systems/freight/tree/prototype/token-handover) branch. Its Buildlib patch lets `run_tasks` hold the tokens and starts the longest chain of dependents first. It made the build 11% instead of 23% slower than Cargo without pipelining. Add tests for one slot, a failing task and the token count at the end.
 - **Fix with:** none
 - **Effort:** M
 
