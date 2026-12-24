@@ -99,7 +99,12 @@ Pipelining alone does not reach the 5% limit on these figures. It also needs the
 
 ## After phase 0: confined build scripts
 
-Once phase 0 has reported, Stuff's roadmap has an approved [test of confined build actions](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#confined-build-actions-test). Freight's build scripts are its first user. The option belongs to Buildlib; Freight only declares what each script reads and writes.
+Stuff's roadmap approved a [test of confined build actions](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#confined-build-actions-test), with Freight's build scripts as the first user. **It passes** (2026-12-24). The option is in Buildlib's `feat/confined-tasks` branch, and Freight's declarations are in [`test/confined-scripts`](https://github.com/laputa-systems/freight/tree/test/confined-scripts).
+
+- All 24 build scripts of XSH run confined in a whole cold build, and their output files are the same bytes as without confinement.
+- A script needs its package, its dependencies' results, the toolchain, `/usr`, `/bin` and `/lib`, three files in `/etc`, `/dev/urandom`, and write access to its unit directory, the token pool, the directory for environment records, the temporary directory and `/dev/null`.
+- It adds about 10 ms to a script, which is not measurable in a whole build.
+- The declarations are wide: every script gets the same system directories. It was tested without Kache as the compiler wrapper; with it, a script that starts rustc would also need Kache's store.
 
 ## Later phases
 
