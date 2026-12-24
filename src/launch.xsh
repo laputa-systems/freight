@@ -253,6 +253,24 @@ proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
   }
 }
 
+# rustc reports the metadata among its messages and goes on to generate code.
+proc run_until_metadata(command: Command, messages: Path, signal: Str) [fs, process, time, error] -> Result[Status, Error] {
+  if signal == "" {
+    return process.run(command)
+  }
+  let compiler = spawn command?
+  while true {
+    if let ended = process.wait_timeout([compiler], 10ms)? {
+      return Ok(ended.status)
+    }
+    if messages.read_bytes()?.find(b"\"emit\":\"metadata\"") != null {
+      Path(signal).write("+")?
+      break
+    }
+  }
+  wait compiler
+}
+
 pure make_unescape(word: Str) -> Str {
   word.replace("\\ ", with: " ").replace("$$", with: "$")
 }
@@ -291,8 +309,7 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
 
   let stdout = run_dir / "stdout"
   let stderr = run_dir / "stderr"
-  let status = jobserver.run_with_token(
-    Path(e"FREIGHT_JOBSERVER"?),
+  let status = process.run(
     process.command_argv(program, [program], env: environment, env_clear: true, stdout:, stderr:),
   )?
   let printed = stdout.read_text()?
@@ -374,9 +391,8 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
 
   let argv = [@command, @search_words, @link_words, @flag_words]
   let messages = Path(spec.unit) / "messages"
-  let status = jobserver.run_with_token(
-    Path(e"FREIGHT_JOBSERVER"?),
-    process.command_argv(argv[0], argv, env: environment, env_clear: true, stderr: messages),
+  let status = run_until_metadata(
+    process.command_argv(argv[0], argv, env: environment, env_clear: true, stderr: messages), messages, spec.early_signal,
   )?
   show_messages(messages)?
   if ! status.ok {

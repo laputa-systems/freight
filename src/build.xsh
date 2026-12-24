@@ -57,7 +57,7 @@ type SavedTask = {
 
 type PlanKey = {key: Str}
 
-type SavedPlan = {key: Str, tasks: List[SavedTask]}
+type SavedPlan = {key: Str, tasks: List[SavedTask], early: Map[List[Str]]}
 
 pure saved(task: make.MakeTask) -> Result[SavedTask, Error] {
   SavedTask(
@@ -87,9 +87,9 @@ pure restored(task: SavedTask) -> make.MakeTask {
 }
 
 # The tasks of a capture. Planning costs more than every check of a build with nothing to do, so an unchanged plan is read back.
-proc planned_tasks(
+proc planned(
   capture_file: Path, capture: model.Capture, settings: graph.Settings, store: Path,
-) [fs, error] -> Result[List[make.MakeTask], Error] {
+) [fs, error] -> Result[graph.Plan, Error] {
   let planner = [capture_source.describe(entry.path)? for entry in fs.children(settings.launcher.parent())?]
   let key = json.encode({
     capture: capture_source.describe(path.absolute(capture_file)?)?,
@@ -102,12 +102,13 @@ proc planned_tasks(
   if store.exists()? {
     let found = json.read(store)?
     if found.require(PlanKey)?.key == key {
-      return [restored(task) for task in found.require(SavedPlan)?.tasks]
+      let known = found.require(SavedPlan)?
+      return graph.Plan(tasks: [restored(task) for task in known.tasks], early: known.early)
     }
   }
-  let tasks = graph.build_tasks(capture, settings)?
-  store.write_atomic(json.encode(SavedPlan(key:, tasks: [saved(task)? for task in tasks]))?)?
-  tasks
+  let made = graph.build_plan(capture, settings)?
+  store.write_atomic(json.encode(SavedPlan(key:, tasks: [saved(task)? for task in made.tasks], early: made.early))?)?
+  made
 }
 
 ## Drop the stamps of tasks that read an inherited variable whose value is now different.
@@ -164,7 +165,7 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   if rustc_version(Path(capture.toolchain) / "bin/rustc", target / ".freight/rustc.json")? != capture.rustc_version {
     fail "the toolchain is not the one that was captured: capture again"
   }
-  let tasks = planned_tasks(capture_file, capture, settings, target / ".freight/plan.json")?
+  let {tasks, early} = planned(capture_file, capture, settings, target / ".freight/plan.json")?
   forget_changed_env(tasks, graph.env_dir(settings))?
   if plan {
     print f"{make.plan_tasks(tasks)?.len()} tasks"
@@ -173,7 +174,7 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   let pool = target / ".freight/jobserver"
   jobserver.create(pool, jobs)?
   env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
-    make.run_tasks(tasks, jobs)?
+    make.run_tasks(tasks, jobs, pool: pool, early:)?
   }
   print f"{tasks.len()} units are complete"
 }

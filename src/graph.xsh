@@ -15,6 +15,9 @@ export type Settings = {
   config_env: Map[Str],
 }
 
+## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start.
+export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]]}
+
 type Names = {hash: Str, dir: Str, task: Str}
 type Closure = {to_link: List[Int], plugins: List[Int]}
 type Pending = {index: Int, lto: Str}
@@ -230,8 +233,27 @@ pure metadata_output(unit: model.BuildUnit, names: Names) -> Str {
   f"{names.dir}/out/lib{crate_name(unit.target)}{file_suffix(unit, names.hash)}.rmeta"
 }
 
+pure needs_only_metadata(unit: model.BuildUnit, dependency: model.BuildUnit) -> Bool {
+  ! is_run(unit) and is_linkable(dependency) and ! needs_objects(unit) and ! needs_objects(dependency)
+}
+
+pure early_dependencies(units: List[model.BuildUnit], names: Map[Names]) -> Result[Map[List[Str]], Error] {
+  var early: Map[List[Str]] = {}
+  for index, unit in units {
+    let enough = [
+      names.get(f"{dependency.index}")?.task for dependency in unit.dependencies
+      if needs_only_metadata(unit, units[dependency.index])
+    ]
+    let own = names.get(f"{index}")?
+    if ! enough.is_empty() {
+      early[own.task] = enough
+    }
+  }
+  early
+}
+
 pure extern_files(unit: model.BuildUnit, dependency: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
-  if ! needs_objects(unit) and ! needs_objects(dependency) {
+  if needs_only_metadata(unit, dependency) {
     return [metadata_output(dependency, names)]
   }
   let linkable = [
@@ -407,7 +429,7 @@ pure linker_for(capture: model.Capture, unit: model.BuildUnit) -> Str {
 
 pure compile_task(
   capture: model.Capture, settings: Settings, index: Int, names: Map[Names], mode: Str, closure: Closure,
-  primary: Set[Str],
+  primary: Set[Str], signals: Bool,
 ) -> Result[make.MakeTask, Error] {
   let units = capture.units
   let unit = units[index]
@@ -536,6 +558,7 @@ pure compile_task(
     }
   }
   let depfile = f"{out_dir}/{name}{suffix}.d"
+  let stamp = Path(f"{own.dir}/stamp")
   let spec = launch.CompileSpec(
     epoch: launch.LAUNCH_EPOCH,
     kind: "compile",
@@ -551,6 +574,7 @@ pure compile_task(
     pass_libraries: ! ("bin" in unit.target.kind and package.has_lib) and ! is_script(unit),
     depfile:,
     uplift:,
+    early_signal: if signals { make.early_signal(stamp).display() } else { "" },
   )
   let produced = if has_metadata(unit) { linked.push(metadata_output(unit, own)) } else { linked }
   {
@@ -562,7 +586,7 @@ pure compile_task(
     cwd: Path(compile_cwd(capture, package, unit)),
     env: json.decode(json.encode(env)?)?.require(Record)?,
     depfile: Path(f"{own.dir}/depfile"),
-    stamp: Path(f"{own.dir}/stamp"),
+    stamp: stamp,
   }
 }
 
@@ -681,7 +705,7 @@ pure check_paths(capture: model.Capture, settings: Settings) -> Result[Unit, Err
 }
 
 ## The Buildlib tasks that build `capture`, in unit order.
-export pure build_tasks(capture: model.Capture, settings: Settings) -> Result[List[make.MakeTask], Error] {
+export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Plan, Error] {
   if capture.version != model.CAPTURE_VERSION {
     return Err(GraphError.Unsupported(f"capture version {capture.version}"))
   }
@@ -691,14 +715,18 @@ export pure build_tasks(capture: model.Capture, settings: Settings) -> Result[Li
   let names = unit_names(capture, settings, order, modes)?
   let closures = script_closures(capture, order)?
   let primary = set.from([capture.units[root].package for root in capture.roots])
-  collect {
+  let early = early_dependencies(capture.units, names)?
+  let signalling = set.from([name for entry in early for name in entry.value])
+  let tasks: List[make.MakeTask] = collect {
     for index, unit in capture.units {
       let closure = closures.get(f"{index}")?
       yield if is_run(unit) {
         script_task(capture, settings, index, names, closure)?
       } else {
-        compile_task(capture, settings, index, names, modes.get(f"{index}") ?? "", closure, primary)?
+        let signals = names.get(f"{index}")?.task in signalling
+        compile_task(capture, settings, index, names, modes.get(f"{index}") ?? "", closure, primary, signals)?
       }
     }
   }
+  Plan(tasks:, early:)
 }
