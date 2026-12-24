@@ -173,7 +173,7 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   let pool = target / ".freight/jobserver"
   jobserver.create(pool, jobs)?
   env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
-    make.run_tasks(tasks, jobs)?
+    make.run_tasks(tasks, jobs, pool: pool)?
   }
   print f"{tasks.len()} units are complete"
 }

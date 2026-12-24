@@ -291,8 +291,7 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
 
   let stdout = run_dir / "stdout"
   let stderr = run_dir / "stderr"
-  let status = jobserver.run_with_token(
-    Path(e"FREIGHT_JOBSERVER"?),
+  let status = process.run(
     process.command_argv(program, [program], env: environment, env_clear: true, stdout:, stderr:),
   )?
   let printed = stdout.read_text()?
@@ -374,8 +373,7 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
 
   let argv = [@command, @search_words, @link_words, @flag_words]
   let messages = Path(spec.unit) / "messages"
-  let status = jobserver.run_with_token(
-    Path(e"FREIGHT_JOBSERVER"?),
+  let status = process.run(
     process.command_argv(argv[0], argv, env: environment, env_clear: true, stderr: messages),
   )?
   show_messages(messages)?
