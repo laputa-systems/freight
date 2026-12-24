@@ -1,0 +1,124 @@
+--- a/src/buildlib/xsh/c_build.xsh	2026-12-24 00:31:34.531057717 +0000
++++ b/src/buildlib/xsh/c_build.xsh	2026-12-24 00:31:34.532280875 +0000
+@@ -650,6 +650,26 @@
+   running_count < jobs_count
+ }
+ 
++proc put_tokens(pool: Path, count: Int) [process, net, error] -> Result[Unit, Error] {
++  let writer = unix.open_fd(pool, write: true, nonblock: true)?
++  let _ = unix.write_fd(writer, bytes.from_text("+".repeat(count)?))?
++  unix.close_fd(writer)?
++}
++
++# A blocked reader waits in the kernel's queue behind earlier ones. A poll would lose every token to the compiler threads that already wait for one.
++proc request_token(pool: Path) [process, error] -> Result[ProcessHandle, Error] {
++  spawn process.command_argv("dd", ["dd", f"if={pool.display()}", "of=/dev/null", "bs=1", "count=1"], stderr: p"/dev/null")?
++}
++
++proc cancel_requests(requests: List[ProcessHandle]) {
++  for request in requests {
++    match request.cancel() {
++      Ok(_) => {}
++      Err(_) => {}
++    }
++  }
++}
++
+ # How many tasks the longest chain of dependents has, the task itself included. A task that leads into a cycle has none.
+ pure chain_lengths(tasks: List[MakeTask], dependents: Map[List[Str]]) -> Map[Int] {
+   let no_names: List[Str] = []
+@@ -690,7 +710,7 @@
+ }
+ 
+ ## Run every task that is out of date, at most `jobs_count` at once. Of the tasks that can start, the one with the longest chain of dependents goes first; equal ones start in the order they became ready. A failure cancels running peers. A task's stamp is removed before its command starts and written when the command has succeeded and every output exists, so a later run never trusts the output of a command that failed or was killed.
+-export proc run_tasks(tasks: List[MakeTask], jobs_count: Int) [fs, process, env, error] -> Result[Unit, Error] {
++export proc run_tasks(tasks: List[MakeTask], jobs_count: Int, pool: Path = p"") [fs, process, net, env, error] -> Result[Unit, Error] {
+   check_tasks(tasks, jobs_count)
+   var task_by_name: Map[MakeTask] = {}
+   var dependents: Map[List[Str]] = {}
+@@ -710,6 +730,8 @@
+   var skip_count = 0
+   var peak_running = 0
+   var idle_intervals = 0
++  var held = jobs_count
++  var requests: List[ProcessHandle] = []
+ 
+   for task in tasks {
+     task_by_name[task.name] = task
+@@ -735,7 +757,7 @@
+   make_progress(f"xsh-make-dynamic-start tasks {tasks.len()} jobs {jobs_count}")
+ 
+   while done_count < tasks.len() {
+-    while running.len() < jobs_count and ready_count > 0 {
++    while running.len() < held and ready_count > 0 {
+       while started[longest] == ready[longest].len() {
+         longest -= 1
+       }
+@@ -822,20 +844,45 @@
+       idle_intervals,
+     )
+ 
+-    let completed_rows = process.wait_ready([row.handle for row in running])?
++    if has_path(pool) {
++      let surplus = held - running.len()
++      if surplus > 0 {
++        put_tokens(pool, surplus)?
++        held -= surplus
++      }
++      let open = jobs_count - held
++      let wanted = if ready_count < open { ready_count } else { open }
++      while requests.len() < wanted {
++        requests += [request_token(pool)?]
++      }
++    }
++
++    let completed_rows = process.wait_ready([row.handle for row in running].extend(requests))?
+     if wait_is_idle {
+       idle_intervals += 1
+     }
+ 
+     var completed_indices: Map[Bool] = {}
++    var arrived: Map[Bool] = {}
+     let completed_tasks: List[RunningTask] = collect {
+       for completed in completed_rows {
+         let completed_index = completed.index
++        if completed_index >= running.len() {
++          guard completed.status.ok else {
++            cancel_running_uncompleted(running, completed_indices)
++            cancel_requests(requests)
++            return Err(MakeError.CommandFailed("waiting for a jobserver token failed"))
++          }
++          held += 1
++          arrived[completed_index_key(completed_index - running.len())] = true
++          continue
++        }
+         let row = running[completed_index]
+         completed_indices[completed_index_key(completed_index)] = true
+ 
+         if ! completed.status.ok {
+           cancel_running_uncompleted(running, completed_indices)
++          cancel_requests(requests)
+           return Err(MakeError.CommandFailed(f"make task '{row.task.name}' failed"))
+         }
+ 
+@@ -844,6 +891,11 @@
+     }
+ 
+     running = remove_running_indices(running, completed_indices)
++    requests = collect {
++      for index, request in requests {
++        yield request unless arrived.get(completed_index_key(index)) ?? false
++      }
++    }
+ 
+     for row in completed_tasks {
+       if all_stamped(dependents.get(row.task.name) ?? no_dependents, task_by_name)? {
+@@ -895,6 +947,8 @@
+     idle_intervals,
+   )
+ 
++  cancel_requests(requests)
++
+   for row in pending_stamps {
+     publish_stamp(row.task)?
+   }
