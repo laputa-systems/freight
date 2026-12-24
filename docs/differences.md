@@ -22,6 +22,7 @@ The comparison also skips variables that exist only because the two recordings a
 
 ## Behaviour
 
+- A build that fails, or that TERM, INT or HUP ends, first stops every program it started; one that ignores the signal is killed after a moment. Two things stay: what an earlier task that succeeded had left running, and a program in a session of its own. Kache's engine is one, and it also outlives a build that succeeds. Under `agent-admit` such an engine keeps the build's memory reserved, so start it before the build. After KILL, which Freight cannot see, the running compilers finish and helpers that wait on a FIFO stay; the next build is still correct.
 - A build with nothing to do prints no warnings from earlier compiles. Cargo repeats them.
 - A manifest, configuration or toolchain change needs a new capture. Freight stops when a captured manifest, lockfile, configuration file or toolchain has changed. It does not notice a new target that Cargo would discover by its file name.
 - Freight's compiles do not reuse Kache entries that Cargo's compiles stored, or the reverse, because the `-C metadata` values differ.

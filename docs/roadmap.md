@@ -101,7 +101,7 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 
 In this order:
 
-1. **Stop the compilers with the build** (FRT-3).
+1. **Stop the compilers with the build.** Done; [differences](differences.md#behaviour) says what can stay.
 2. **Order of tasks and memory.** Weigh each unit by the time it took in an earlier build instead of by the number of units that wait for it, and compare that with Cargo's order. Limit what runs together by memory only if traces show pressure.
 3. **Repeated configuration probes and build-script reuse**, last. Reuse needs confined scripts and its own decision.
 
