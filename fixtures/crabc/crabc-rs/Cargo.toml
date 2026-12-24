@@ -1,0 +1,855 @@
+[package]
+name = "crabc-rs"
+version.workspace = true
+edition.workspace = true
+description = "An idiomatic Rust interface to crabc"
+license.workspace = true
+repository.workspace = true
+readme = "../README.md"
+
+[lib]
+name = "crabc_rs"
+path = "src/lib.rs"
+
+[[example]]
+name = "direct_io_probe"
+path = "examples/direct_io_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "filesystem_probe"
+path = "examples/filesystem_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "core_os_probe"
+path = "examples/core_os_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_system_probe"
+path = "examples/process_system_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "descriptor_mapping_probe"
+path = "examples/descriptor_mapping_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "signal_process_probe"
+path = "examples/signal_process_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "synchronization_probe"
+path = "examples/synchronization_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "resolver_direct_probe"
+path = "examples/resolver_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "resolver_hosts_direct_probe"
+path = "examples/resolver_hosts_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "path_core_owned_direct_probe"
+path = "examples/path_core_owned_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "xattr_direct_probe"
+path = "examples/xattr_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "loader_runtime_probe"
+path = "examples/loader_runtime_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-loader"]
+
+[[example]]
+name = "loader_dlfcn_basic_probe"
+path = "examples/loader_dlfcn_basic_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-loader"]
+
+[[example]]
+name = "loader_dlfcn_introspection_probe"
+path = "examples/loader_dlfcn_introspection_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-loader"]
+
+[[example]]
+name = "runtime_thread_probe"
+path = "examples/runtime_thread_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-thread"]
+
+[[example]]
+name = "x86_64_loader_facade_probe"
+path = "examples/x86_64_loader_facade_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-loader"]
+
+[[example]]
+name = "x86_64_thread_facade_probe"
+path = "examples/x86_64_thread_facade_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-thread-alloc"]
+
+[[example]]
+name = "x86_64_cfile_facade_probe"
+path = "examples/x86_64_cfile_facade_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-stdio"]
+
+[[example]]
+name = "fenv_direct_probe"
+path = "examples/fenv_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fnmatch_direct_probe"
+path = "examples/fnmatch_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "glob_direct_probe"
+path = "examples/glob_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "cfile_direct_probe"
+path = "examples/cfile_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["runtime-stdio"]
+
+[[example]]
+name = "text_direct_probe"
+path = "examples/text_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "text_stateful_direct_probe"
+path = "examples/text_stateful_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ctype_direct_probe"
+path = "examples/ctype_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_address_direct_probe"
+path = "examples/network_address_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_ipaddr_direct_probe"
+path = "examples/network_ipaddr_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ipv4_legacy_direct_probe"
+path = "examples/ipv4_legacy_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ipv4_classful_direct_probe"
+path = "examples/ipv4_classful_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_interface_index_direct_probe"
+path = "examples/network_interface_index_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_interface_index_name_direct_probe"
+path = "examples/network_interface_index_name_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "interface_names_direct_probe"
+path = "examples/interface_names_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "interface_names_alloc_direct_probe"
+path = "examples/interface_names_alloc_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "interface_addresses_direct_probe"
+path = "examples/interface_addresses_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "fs_metadata_direct_probe"
+path = "examples/fs_metadata_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "statx_direct_probe"
+path = "examples/statx_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "positioned_direct_probe"
+path = "examples/positioned_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "format_direct_probe"
+path = "examples/format_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "number_direct_probe"
+path = "examples/number_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "random_direct_probe"
+path = "examples/random_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "vectored_direct_probe"
+path = "examples/vectored_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "time_direct_probe"
+path = "examples/time_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "calendar_utc_direct_probe"
+path = "examples/calendar_utc_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "calendar_local_direct_probe"
+path = "examples/calendar_local_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "time_dynamic_direct_probe"
+path = "examples/time_dynamic_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "time_settime_direct_probe"
+path = "examples/time_settime_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "time_timespec_get_direct_probe"
+path = "examples/time_timespec_get_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "time_realtime_millis_direct_probe"
+path = "examples/time_realtime_millis_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "param_auxv_direct_probe"
+path = "examples/param_auxv_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sched_rr_interval_direct_probe"
+path = "examples/sched_rr_interval_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sched_getaffinity_direct_probe"
+path = "examples/sched_getaffinity_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sched_setaffinity_direct_probe"
+path = "examples/sched_setaffinity_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "pidfd_open_direct_probe"
+path = "examples/pidfd_open_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_cpu_time_direct_probe"
+path = "examples/process_cpu_time_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_clock_id_direct_probe"
+path = "examples/process_clock_id_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_direct_probe"
+path = "examples/network_socket_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_type_direct_probe"
+path = "examples/network_socket_type_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_protocol_direct_probe"
+path = "examples/network_socket_protocol_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_cookie_direct_probe"
+path = "examples/network_socket_cookie_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_domain_direct_probe"
+path = "examples/network_socket_domain_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_acceptconn_direct_probe"
+path = "examples/network_socket_acceptconn_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_oobinline_direct_probe"
+path = "examples/network_socket_oobinline_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_broadcast_direct_probe"
+path = "examples/network_socket_broadcast_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "positioned_vectored_direct_probe"
+path = "examples/positioned_vectored_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "directory_direct_probe"
+path = "examples/directory_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "directory_position_direct_probe"
+path = "examples/directory_position_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "pipe_tee_direct_probe"
+path = "examples/pipe_tee_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "descriptor_direct_probe"
+path = "examples/descriptor_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "readiness_direct_probe"
+path = "examples/readiness_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "memory_special_direct_probe"
+path = "examples/memory_special_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "memory_vm_direct_probe"
+path = "examples/memory_vm_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "mapping_direct_probe"
+path = "examples/mapping_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "pipe_size_direct_probe"
+path = "examples/pipe_size_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sleep_direct_probe"
+path = "examples/sleep_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "memfd_direct_probe"
+path = "examples/memfd_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fcntl_seals_direct_probe"
+path = "examples/fcntl_seals_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fcntl_add_seals_direct_probe"
+path = "examples/fcntl_add_seals_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fcntl_getlk_direct_probe"
+path = "examples/fcntl_getlk_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ppoll_direct_probe"
+path = "examples/ppoll_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "pause_direct_probe"
+path = "examples/pause_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "clock_nanosleep_direct_probe"
+path = "examples/clock_nanosleep_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "time_timers_direct_probe"
+path = "examples/time_timers_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "madvise_direct_probe"
+path = "examples/madvise_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "identity_direct_probe"
+path = "examples/identity_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fallocate_direct_probe"
+path = "examples/fallocate_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "syncfs_direct_probe"
+path = "examples/syncfs_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "rlimit_direct_probe"
+path = "examples/rlimit_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "rlimit_for_direct_probe"
+path = "examples/rlimit_for_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_limits_umask_direct_probe"
+path = "examples/process_limits_umask_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_connect_direct_probe"
+path = "examples/network_connect_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "preadv2_direct_probe"
+path = "examples/preadv2_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fadvise_direct_probe"
+path = "examples/fadvise_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fcntl_flags_direct_probe"
+path = "examples/fcntl_flags_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "futimes_direct_probe"
+path = "examples/futimes_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "lutimes_direct_probe"
+path = "examples/lutimes_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "futimesat_direct_probe"
+path = "examples/futimesat_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "utimes_direct_probe"
+path = "examples/utimes_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "utime_direct_probe"
+path = "examples/utime_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_bind_getsockname_direct_probe"
+path = "examples/network_bind_getsockname_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "msync_direct_probe"
+path = "examples/msync_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sendfile_direct_probe"
+path = "examples/sendfile_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_getpeername_direct_probe"
+path = "examples/network_getpeername_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "mincore_direct_probe"
+path = "examples/mincore_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "rusage_direct_probe"
+path = "examples/rusage_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "getgroups_direct_probe"
+path = "examples/getgroups_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "mlock_direct_probe"
+path = "examples/mlock_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_listen_accept_direct_probe"
+path = "examples/network_listen_accept_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_datagram_direct_probe"
+path = "examples/network_datagram_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "priority_direct_probe"
+path = "examples/priority_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "scheduler_priority_bounds_direct_probe"
+path = "examples/scheduler_priority_bounds_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "setpriority_direct_probe"
+path = "examples/setpriority_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "mremap_direct_probe"
+path = "examples/mremap_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_socket_options_direct_probe"
+path = "examples/network_socket_options_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "readahead_direct_probe"
+path = "examples/readahead_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "getitimer_direct_probe"
+path = "examples/getitimer_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "copy_file_range_direct_probe"
+path = "examples/copy_file_range_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sync_file_range_direct_probe"
+path = "examples/sync_file_range_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_messages_direct_probe"
+path = "examples/network_messages_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "network_mmsg_direct_probe"
+path = "examples/network_mmsg_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "getcwd_direct_probe"
+path = "examples/getcwd_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "current_dir_name_direct_probe"
+path = "examples/current_dir_name_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "eventfd_direct_probe"
+path = "examples/eventfd_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "times_direct_probe"
+path = "examples/times_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "session_observation_direct_probe"
+path = "examples/session_observation_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "thread_identity_direct_probe"
+path = "examples/thread_identity_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "thread_kill_direct_probe"
+path = "examples/thread_kill_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "access_direct_probe"
+path = "examples/access_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "accessat_direct_probe"
+path = "examples/accessat_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "truncate_direct_probe"
+path = "examples/truncate_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_identity_direct_probe"
+path = "examples/process_identity_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_cwd_direct_probe"
+path = "examples/process_cwd_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "process_chroot_direct_probe"
+path = "examples/process_chroot_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "filesystem_sync_probe"
+path = "examples/filesystem_sync_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "sched_cpu_direct_probe"
+path = "examples/sched_cpu_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ownership_direct_probe"
+path = "examples/ownership_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "special_nodes_direct_probe"
+path = "examples/special_nodes_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ttyname_direct_probe"
+path = "examples/ttyname_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "termios_exclusive_direct_probe"
+path = "examples/termios_exclusive_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "termios_special_codes_direct_probe"
+path = "examples/termios_special_codes_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "futex_direct_probe"
+path = "examples/futex_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "thread_credentials_direct_probe"
+path = "examples/thread_credentials_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fs_credentials_direct_probe"
+path = "examples/fs_credentials_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "termios_queue_direct_probe"
+path = "examples/termios_queue_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "terminal_control_direct_probe"
+path = "examples/terminal_control_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "pty_session_direct_probe"
+path = "examples/pty_session_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "pty_basic_direct_probe"
+path = "examples/pty_basic_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "x86_64_terminal_direct_probe"
+path = "examples/x86_64_terminal_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "system_names_direct_probe"
+path = "examples/system_names_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "load_average_direct_probe"
+path = "examples/load_average_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "getentropy_direct_probe"
+path = "examples/getentropy_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "create_direct_probe"
+path = "examples/create_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fs_canonicalize_direct_probe"
+path = "examples/fs_canonicalize_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fs_tempdir_direct_probe"
+path = "examples/fs_tempdir_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fs_tempfile_direct_probe"
+path = "examples/fs_tempfile_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "fs_named_tempfile_direct_probe"
+path = "examples/fs_named_tempfile_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "inotify_direct_probe"
+path = "examples/inotify_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "ipc_direct_probe"
+path = "examples/ipc_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "shm_direct_probe"
+path = "examples/shm_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "users_databases_direct_probe"
+path = "examples/users_databases_direct_probe.rs"
+crate-type = ["staticlib"]
+required-features = ["alloc"]
+
+[[example]]
+name = "mount_direct_probe"
+path = "examples/mount_direct_probe.rs"
+crate-type = ["staticlib"]
+
+[features]
+default = ["std"]
+alloc = []
+std = ["alloc"]
+# Link the native `dl` facade against crabc's private singleton-runtime table.
+# This is deliberately opt-in: ordinary Rust test executables do not load
+# crabc's `libc.so`, while a crabc process supplies the required table.
+runtime-loader = []
+# Link the raw native thread/TLS facade against libc's private singleton-runtime
+# table. This is separately opt-in because ordinary Rust tests do not load
+# crabc's libc and therefore cannot provide the private getter.
+runtime-thread = []
+# Link the owned CFile memory-stream facade against libc's private
+# singleton-runtime table. Ordinary Rust processes do not provide this table.
+runtime-stdio = []
+# Add the owned Rust closure/result layer. Keeping it separate leaves the raw
+# no-std runtime boundary usable without an allocator.
+runtime-thread-alloc = ["runtime-thread", "alloc"]
+
+[dependencies]
+bitflags = { version = "2.4.0", default-features = false }
+
+# The macOS backend calls libSystem directly; crabc-core is the Linux kernel
+# seam and is not built there.
+[target.'cfg(target_os = "linux")'.dependencies]
+crabc-core = { path = "../crabc-core" }

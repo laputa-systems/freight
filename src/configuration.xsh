@@ -1,0 +1,63 @@
+##! Cargo's configuration files, merged as Cargo merges them.
+use capture_source
+use tables
+
+const FIELDS = [
+  "alias", "build", "cache", "cargo-new", "credential-alias", "doc", "env", "future-incompat", "http", "install",
+  "net", "profile", "registries", "registry", "resolver", "source", "target", "term",
+]
+const BUILD_FIELDS = [
+  "build-dir", "incremental", "jobs", "rustc-wrapper", "rustdoc", "rustdocflags", "rustflags", "target-dir",
+]
+
+# Cargo reads these as configuration too.
+const VARIABLES = rx"^CARGO_(BUILD_(TARGET|RUSTFLAGS|INCREMENTAL|RUSTC)|PROFILE_.*|TARGET_(D[^I].*|[^D].*)|UNSTABLE_.*|PATHS)$"
+
+pure merged(lower: Any, upper: Any, what: Str) -> Result[Any, Error] {
+  if lower.require(Map[Any]) is Ok(_) and upper.require(Map[Any]) is Ok(_) {
+    var both = lower.require(Map[Any])?
+    for {key, value} in upper.require(Map[Any])? {
+      both[key] = if key in both { merged(both.get(key)?, value, f"{what}.{key}")? } else { value }
+    }
+    return Ok(both)
+  }
+  if lower.require(List[Any]) is Ok(_) and upper.require(List[Any]) is Ok(_) {
+    return Ok(lower.require(List[Any])?.extend(upper.require(List[Any])?))
+  }
+  let alike = [
+    lower.require(Str) is Ok(_) and upper.require(Str) is Ok(_), lower.require(Int) is Ok(_) and upper.require(Int) is Ok(_),
+    lower.require(Bool) is Ok(_) and upper.require(Bool) is Ok(_),
+  ]
+  if true not in alike {
+    return Err(tables.PlanError.Malformed(f"two configuration files disagree about the type of {what}"))
+  }
+  upper
+}
+
+## Read the configuration that applies in `project`. A nearer directory wins over a farther one, and Cargo's home comes last.
+export proc read(project: Path, cargo_home: Path) -> Result[Map[Any], Error] {
+  for entry in env.entries()? {
+    let name = entry.name.utf8()?
+    if VARIABLES.matches(name) {
+      return Err(tables.unsupported(f"{name} in the environment; put it in Cargo's configuration"))
+    }
+  }
+  let files = capture_source.config_files(project, cargo_home)
+  let above = files[2..]
+  let nearest_first = if files[0] in above { above } else { above.extend(files[..2]) }
+  var config: Any = {}
+  var next = nearest_first.len()
+  while next > 0 {
+    next -= 2
+    for file in [nearest_first[next + 1], nearest_first[next]] {
+      if file.exists()? {
+        config = merged(config, toml.read(file)?, "the configuration")?
+        break
+      }
+    }
+  }
+  let result = config.require(Map[Any])?
+  tables.only(result, FIELDS, "Cargo's configuration")?
+  tables.only(tables.table(result, "build")?, BUILD_FIELDS, "build of Cargo's configuration")?
+  result
+}

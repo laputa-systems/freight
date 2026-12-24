@@ -1,0 +1,35 @@
+[workspace]
+members = ["app", "tools/*"]
+exclude = ["tools/ignored"]
+default-members = ["app"]
+resolver = "3"
+
+[workspace.package]
+version = "1.2.3-rc.1+build.7"
+edition = "2021"
+authors = ["One <one@example.com>", "Two"]
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+base = { path = "base", default-features = false, features = ["one"] }
+codec = { version = "1.1", default-features = false }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[profile.dev]
+incremental = false
+
+[profile.release]
+debug = "limited"
+lto = "off"
+
+[profile.release.build-override]
+opt-level = 1
+
+[profile.release.package."*"]
+codegen-units = 2
+
+[profile.release.package.base]
+opt-level = "z"

@@ -92,6 +92,13 @@ Accepted for a workspace when:
 3. The locked packages are fetched and their checksums verified without Cargo. The download belongs in Buildlib, as the [charter](charter.md) says.
 4. Planning and building with nothing to do takes no longer than Cargo's build with nothing to do. For XSH that leaves 9 ms, so a finished plan is kept and only checked for changed inputs.
 
+| Workspace | State |
+| --- | --- |
+| Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. The packages are not fetched yet, and the plan is not kept yet. |
+| Forge, Kache, XSH | Not started. |
+
+`fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/features` covers the rules that Crabc does not use.
+
 Phase 1 ends when one real build job of a fleet repository runs on Freight without Cargo and gives the same result. The owner decides on that switch.
 
 Not part of it: choosing versions, changing a lockfile, publishing, and keys no fleet workspace uses.
@@ -101,7 +108,7 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 
 In this order:
 
-1. **Stop the compilers with the build** (FRT-3).
+1. **Stop the compilers with the build.** Done; [differences](differences.md#behaviour) says what can stay.
 2. **Order of tasks and memory.** Weigh each unit by the time it took in an earlier build instead of by the number of units that wait for it, and compare that with Cargo's order. Limit what runs together by memory only if traces show pressure.
 3. **Repeated configuration probes and build-script reuse**, last. Reuse needs confined scripts and its own decision.
 

@@ -1,4 +1,5 @@
 ##! Builds a copy of a fixture with Cargo and with Freight, and records both.
+use capture_model
 use recording
 
 ## A build that the test needed did not succeed.
@@ -12,6 +13,9 @@ export type Project = {base: Path, root: Path, toolchain: Path, host: Str}
 
 ## Cargo's recording and Freight's for the same state of a project.
 export type Pair = {cargo: recording.Recording, freight: recording.Recording}
+
+## The build that Cargo describes and the one that Freight plans, for the same state of a project.
+export type Documents = {cargo: capture_model.Capture, freight: capture_model.Capture}
 
 ## Copy a fixture into the test's own directory. FREIGHT_TOOLCHAIN names the Rust toolchain directory.
 export proc fixture(ctx: TestContext, name: Str) -> Result[Project, Error] {
@@ -35,16 +39,38 @@ export pure target(project: Project, tool: Str) -> Path {
   project.base / f"{tool}-target"
 }
 
-## Read the project's unit graph again, as a changed manifest or configuration needs.
-export proc capture(project: Project, arguments: List[Str]) -> Result[Unit, Error] {
-  let command = script("capture.xsh", [
-    project.toolchain.display(), project.root.display(), (project.base / "capture.json").display(), "--", "--release",
-    "--workspace", @arguments,
+proc described(project: Project, program: Str, crates: List[Str], arguments: List[Str]) -> Result[Path, Error] {
+  let out = project.base / f"{program}.json"
+  let command = script(f"{program}.xsh", [
+    project.toolchain.display(), project.root.display(), @crates, out.display(), "--", @arguments,
   ])?
   let status = process.run(process.command_argv(command[0], command))?
   if status.shell_code()? != 0 {
-    return Err(BuildsError.Failed("the capture failed"))
+    return Err(BuildsError.Failed(f"the {program} failed"))
   }
+  out
+}
+
+## The command that plans a build of the project without Cargo.
+export proc plan_command(project: Project, arguments: List[Str]) -> Result[List[Str], Error] {
+  script("plan.xsh", [
+    project.toolchain.display(), project.root.display(), (project.root / "vendor").display(),
+    (project.base / "capture.json").display(), "--", @arguments,
+  ])?
+}
+
+## The document that Freight plans for `cargo build ARGUMENTS` and the one that it reads from Cargo.
+export proc documents(project: Project, arguments: List[Str]) -> Result[Documents, Error] {
+  let theirs = described(project, "capture", [], arguments)?
+  let ours = described(project, "plan", [(project.root / "vendor").display()], arguments)?
+  Documents(
+    cargo: json.read(theirs)?.require(capture_model.Capture)?, freight: json.read(ours)?.require(capture_model.Capture)?,
+  )
+}
+
+## Read the project's unit graph again, as a changed manifest or configuration needs.
+export proc capture(project: Project, arguments: List[Str]) -> Result[Unit, Error] {
+  let _ = described(project, "capture", [], ["--release", "--workspace", @arguments])?
 }
 
 ## Record a Cargo build of the project's present state.

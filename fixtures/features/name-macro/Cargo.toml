@@ -1,0 +1,12 @@
+[package]
+name = "name-macro"
+version = "0.1.0"
+edition = "2021"
+autobins = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+base = { path = "../base", default-features = false }
+codec = { version = "1", features = ["std"] }

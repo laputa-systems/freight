@@ -139,6 +139,19 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
   }
 }
 
+# A signal without a hook leaves the exit status of a failure, and HUP also leaves every running task.
+on HUP [process] {
+  exit 129
+}
+
+on INT [process] {
+  exit 130
+}
+
+on TERM [process] {
+  exit 143
+}
+
 ## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks and compiler threads at once. `--plan` stops before running anything. A second build of the same directory waits for the first.
 cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan = false) {
   let ambient = ambient_env()?

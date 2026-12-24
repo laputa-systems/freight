@@ -254,11 +254,10 @@ proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
 }
 
 # rustc reports the metadata among its messages and goes on to generate code.
-proc run_until_metadata(command: Command, messages: Path, signal: Str) [fs, process, time, error] -> Result[Status, Error] {
+proc run_until_metadata(compiler: ProcessHandle, messages: Path, signal: Str) [fs, process, time, error] -> Result[Status, Error] {
   if signal == "" {
-    return process.run(command)
+    return wait compiler
   }
-  let compiler = spawn command?
   while true {
     if let ended = process.wait_timeout([compiler], 10ms)? {
       return Ok(ended.status)
@@ -309,9 +308,10 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
 
   let stdout = run_dir / "stdout"
   let stderr = run_dir / "stderr"
-  let status = process.run(
-    process.command_argv(program, [program], env: environment, env_clear: true, stdout:, stderr:),
+  let script = spawn process.command_argv(
+    program, [program], env: environment, env_clear: true, stdout:, stderr:, same_group: true,
   )?
+  let status = wait script?
   let printed = stdout.read_text()?
   if ! status.ok {
     eprint f"build script {program} failed\n{printed}{stderr.read_text()?}"
@@ -391,9 +391,10 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
 
   let argv = [@command, @search_words, @link_words, @flag_words]
   let messages = Path(spec.unit) / "messages"
-  let status = run_until_metadata(
-    process.command_argv(argv[0], argv, env: environment, env_clear: true, stderr: messages), messages, spec.early_signal,
+  let compiler = spawn process.command_argv(
+    argv[0], argv, env: environment, env_clear: true, stderr: messages, same_group: true,
   )?
+  let status = run_until_metadata(compiler, messages, spec.early_signal)?
   show_messages(messages)?
   if ! status.ok {
     return status.shell_code()?
@@ -425,4 +426,14 @@ proc run_task(document: Any, command: List[Str]) -> Result[Int, Error] {
   }
 }
 
-exit run_task(json.decode(args[0])?, args[1..])?
+# Ends this process with everything its command left running. Buildlib starts each task in a process group of its own and only looks at whether the task succeeded.
+proc end_group() [process, error] -> Result[Unit, Error] {
+  process.kill_group(process.current_pid()?, signal: "KILL")?
+}
+
+match try { run_task(json.decode(args[0])?, args[1..])? } {
+  Ok(0) => exit 0
+  Ok(_) => {}
+  Err(error) => eprint f"{error.message}"
+}
+end_group()?
