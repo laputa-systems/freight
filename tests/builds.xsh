@@ -1,5 +1,6 @@
 ##! Builds a copy of a fixture with Cargo and with Freight, and records both.
 use capture_model
+use lockfile
 use recording
 
 ## A build that the test needed did not succeed.
@@ -17,6 +18,19 @@ export type Pair = {cargo: recording.Recording, freight: recording.Recording}
 ## The build that Cargo describes and the one that Freight plans, for the same state of a project.
 export type Documents = {cargo: capture_model.Capture, freight: capture_model.Capture}
 
+## Where the planner finds the locked packages of a fixture, unpacked.
+export pure cache(project: Project) -> Path {
+  project.base / "crates"
+}
+
+# The planner's cache with the vendored packages that Cargo builds, as if it had fetched them.
+proc fill_cache(project: Project) -> Result[Unit, Error] {
+  for crate in lockfile.external(lockfile.read(project.root / "Cargo.lock")?) {
+    let unpacked = cache(project) / crate.sha256 / f"{crate.name}-{crate.version}"
+    let _ = fs.copy_tree(project.root / "vendor" / unpacked.name(), unpacked, parents: true)?
+  }
+}
+
 ## Copy a fixture into the test's own directory. FREIGHT_TOOLCHAIN names the Rust toolchain directory.
 export proc fixture(ctx: TestContext, name: Str) -> Result[Project, Error] {
   let base = test.temp_dir(ctx, name:)?
@@ -26,7 +40,9 @@ export proc fixture(ctx: TestContext, name: Str) -> Result[Project, Error] {
   let rustc = toolchain / "bin/rustc"
   let version = run.text $rustc -vV
   let hosts = [line.replace("host: ", with: "") for line in version.lines() if line.starts_with("host: ")]
-  Project(base:, root:, toolchain:, host: hosts[0])
+  let project = Project(base:, root:, toolchain:, host: hosts[0])
+  fill_cache(project)?
+  project
 }
 
 proc script(name: Str, arguments: List[Str]) -> Result[List[Str], Error] {
@@ -51,20 +67,33 @@ proc described(project: Project, program: Str, crates: List[Str], arguments: Lis
   out
 }
 
-## The command that plans a build of the project without Cargo.
+## Replace the directories of the planner's cache in `text` by those that Cargo builds the same packages in.
+export proc vendored(project: Project, text: Str) -> Result[Str, Error] {
+  regex.compile(cache(project).display() + "/[0-9a-f]{64}/")?.replace(text, with: f"{project.root}/vendor/")
+}
+
+## The command that plans a build of the project without Cargo and without a network.
 export proc plan_command(project: Project, arguments: List[Str]) -> Result[List[Str], Error] {
   script("plan.xsh", [
-    project.toolchain.display(), project.root.display(), (project.root / "vendor").display(),
-    (project.base / "capture.json").display(), "--", @arguments,
+    project.toolchain.display(), project.root.display(), cache(project).display(),
+    (project.base / "capture.json").display(), "--", "--offline", @arguments,
   ])?
 }
 
-## The document that Freight plans for `cargo build ARGUMENTS` and the one that it reads from Cargo.
+## The command that plans and builds the project without Cargo and without a network.
+export proc workspace_command(project: Project, options: List[Str], arguments: List[Str]) -> Result[List[Str], Error] {
+  script("freight.xsh", [
+    project.toolchain.display(), project.root.display(), target(project, "freight").display(), "--crates",
+    cache(project).display(), @options, "--", "--offline", @arguments,
+  ])?
+}
+
+## The document that Freight plans for `cargo build ARGUMENTS` and the one that it reads from Cargo. They name the same directories for the locked packages.
 export proc documents(project: Project, arguments: List[Str]) -> Result[Documents, Error] {
   let theirs = described(project, "capture", [], arguments)?
-  let ours = described(project, "plan", [(project.root / "vendor").display()], arguments)?
+  let ours = described(project, "plan", [cache(project).display()], ["--offline", @arguments])?
   Documents(
-    cargo: json.read(theirs)?.require(capture_model.Capture)?, freight: json.read(ours)?.require(capture_model.Capture)?,
+    cargo: json.read(theirs)?.require(capture_model.Capture)?, freight: json.decode(vendored(project, ours.read_text()?)?)?.require(capture_model.Capture)?,
   )
 }
 
