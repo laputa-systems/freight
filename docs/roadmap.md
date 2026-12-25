@@ -97,9 +97,9 @@ Accepted for a workspace when:
 | Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. Point 4 holds: 24 ms against Cargo's 92 ms with nothing to do ([measured](#a-kept-plan)). |
 | Forge | The plan equals Cargo's with nightly-2026-11-09 and `crt-static` off, 82 units, release and dev. Building it as Forge does [needs three more things](#what-forge-needs). |
 | Kache | Point 1 holds for release and dev, with and without `--workspace`, and after the three edits. Point 2 needed nothing new. Point 4 holds: 47 ms against 104 ms. It is the first real job: see [Kache's CI](#kaches-ci). |
-| XSH | At `36d6927d6`, points 1 to 3 hold for everything except the git dependency `fz`: see [the git source](#the-git-source-of-xsh). A cold release build ran without Cargo. 18601 of XSH's native tests passed on Freight's build and 9 failed, which fail with the same messages on Cargo's. Point 4 holds: 111 ms against 165 ms. A dev build is refused, as said below. |
+| XSH | Points 1 to 3 hold for XSH's master as it is, at `ba7e3f2ce`. The plan equals Cargo's for release, dev, `--workspace`, AArch64 musl and all features on: 259 units for a release build. From an empty cache, the 288 locked packages were fetched and checked, and a cold release build ran without Cargo. Point 4 was measured [before `fz` came from a registry](#a-kept-plan): 111 ms against 165 ms. The native tests were last run on a build of `36d6927d6`: 18601 passed and 9 failed, which fail with the same messages on Cargo's build. A dev build is refused, as said below. |
 
-`fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/xsh` holds XSH's in the same way, with `fz` as a path dependency. `fixtures/features` covers the rules that Crabc does not use, and `fixtures/sources` every kind of place a package can come from.
+`fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/xsh` holds XSH's in the same way, at `ba7e3f2ce`. `fixtures/features` covers the rules that Crabc does not use, and `fixtures/sources` every kind of place a package can come from.
 
 A dev plan of XSH equals Cargo's but cannot be built: its own packages compile incrementally there, which Freight refuses.
 
@@ -113,19 +113,19 @@ Builds with nothing to do, taking turns, 31 each, on 2026-12-25 on the shared ho
 | --- | ---: | ---: | ---: |
 | Crabc, 26 units | 92 | 24 | 153 |
 | Kache, 114 units | 104 | 47 | 377 |
-| XSH, [with `fz` as a path dependency](#the-git-source-of-xsh), 259 units | 165 | 111 | 748 |
+| XSH at `36d6927d6`, with `fz` as a path dependency, 259 units | 165 | 111 | 748 |
 
 Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a captured plan before.
 
 `bootstrap/buildlib-tasks` checks the XSH runtime and Buildlib by checksum on every start. Since Buildlib's release `ef0be03` that takes 30 ms in all, against 510 ms before (`freight.xsh --help`, median of 15 each, taking turns, 2026-12-25, load 3 on 32 threads). It needs `openssl`; without it, `sha256sum` does the same check more slowly.
 
-### The git source of XSH
+### XSH as it is
 
-`Cargo.lock` pins `fz` to a full commit and has no checksum for it. The planner stops there with an error that names the package and its source, so XSH as it is cannot be planned yet.
+XSH took `fz` from a git source, which the planner refuses, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)). No workspace that Freight builds needs a git source now.
 
-The tests and the measured builds use a copy in which `fz`, at the same commit, is the path dependency `third_party/fz`. Freight's release plan of the copy was compared with Cargo's plan of the unchanged workspace. All 259 units are the same, apart from the name and directory of `fz` and its mark as a local package, which decides whether a change in its files is looked for.
+On 2026-12-25 twelve plans of the unchanged master `ba7e3f2ce` were compared with Cargo's on nightly-2026-11-09, and all were equal: release and dev, with and without `--workspace`, for x86-64 and AArch64 musl, with all features on, and for `xsht` alone. They have 256 to 296 units.
 
-The owner chose to publish `fz` (2026-12-24). It is in the fleet's registry as `laputa-fz` 0.1.0, from the same sources ([fz #83](https://github.com/laputa-systems/fz/pull/83)). When XSH's master uses it, plan that master as it is and remove the copy. Freight then has no consumer that needs a git source.
+The cold release build took 1017 s with four jobs and 6 GB of memory on the busy shared host. It ran under a tracer, with no `cargo` on `PATH` and none among the started programs. This time can't be compared with Cargo's, because the two did not run side by side.
 
 ### Kache's CI
 
