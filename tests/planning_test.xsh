@@ -133,7 +133,9 @@ test plans_equal_cargo_for_xsh { |ctx|
   let host = ["--target", "x86_64-unknown-linux-musl"]
   let release = same(project, ["--release", @host], "release")?
   test.eq([release.units.len(), release.packages.len()], [259, 210])?
-  let dev = same(project, host, "dev")?
+  let dev = env ({CARGO_INCREMENTAL: "1"}) {
+    same(project, host, "dev")?
+  }
   test.ok(true in [unit.profile.incremental for unit in dev.units], "dev compiles incrementally")?
   let _ = same(project, [@RELEASE, "--all-features", @host], "all features")?
   let _ = same(project, ["--workspace", "--target", AARCH64], "another platform")?
