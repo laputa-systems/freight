@@ -237,9 +237,9 @@ export proc compiler(
     libdirs[triple] = (run.text $rustc --target $triple --print target-libdir).trim()
     let flags = if triple == target { target_rustflags } else { [] }
     let crate_types = [word for name in QUERIED_CRATE_TYPES for word in ["--crate-type", name]]
-    let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg
+    let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg < /dev/null
     cfgs[triple] = [line for line in printed.lines() if line != "proc_macro"]
-    let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names
+    let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names < /dev/null
     rejected[triple] = probe.stderr
   }
   Compiler(

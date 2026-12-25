@@ -315,7 +315,7 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
   let stdout = run_dir / "stdout"
   let stderr = run_dir / "stderr"
   let script = spawn process.command_argv(
-    program, [program], env: environment, env_clear: true, stdout:, stderr:, same_group: true,
+    program, [program], env: environment, env_clear: true, stdin: p"/dev/null", stdout:, stderr:, same_group: true,
   )?
   let status = wait script?
   let printed = stdout.read_text()?
@@ -402,7 +402,7 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
   let argv = [@command, @search_words, @link_words, @flag_words]
   let messages = Path(spec.unit) / "messages"
   let compiler = spawn process.command_argv(
-    argv[0], argv, env: environment, env_clear: true, stderr: messages, same_group: true,
+    argv[0], argv, env: environment, env_clear: true, stdin: p"/dev/null", stderr: messages, same_group: true,
   )?
   let status = run_until_metadata(compiler, messages, spec.early_signal)?
   show_messages(messages)?

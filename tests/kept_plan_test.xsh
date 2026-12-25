@@ -286,6 +286,17 @@ test a_build_without_cargo_follows_its_plan { |ctx|
   test.eq(said, "third\n")?
 }
 
+test nothing_waits_for_input { |ctx|
+  let project = builds.fixture(ctx, "script")?
+  let script = project.root / "app/build.rs"
+  script.write(script.read_text()?.replace("fn main() {", with: "fn main() {\n    std::io::read_to_string(std::io::stdin()).unwrap();"))
+  let silent = project.base / "silent"
+  run mkfifo $silent
+  let command = builds.workspace_command(project, [], ["--release", "--workspace"])?
+  let built = run.capture --text timeout 120 sh -c "exec \"$@\" <> \"$0\"" $silent @command
+  test.ok(built.status.ok, built.stderr)?
+}
+
 test another_selection_compiles_nothing_again { |ctx|
   let project = builds.fixture(ctx, "members")?
   let selections = [["-p", "app"], ["--workspace"], ["-p", "app"]]
