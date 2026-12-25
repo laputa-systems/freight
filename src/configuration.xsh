@@ -12,7 +12,7 @@ const BUILD_FIELDS = [
 ]
 
 # Cargo reads these as configuration too.
-const VARIABLES = rx"^CARGO_(BUILD_(TARGET|RUSTFLAGS|INCREMENTAL|RUSTC)|PROFILE_.*|TARGET_(D[^I].*|[^D].*)|UNSTABLE_.*|PATHS)$"
+const VARIABLES = rx"^CARGO_(BUILD_(TARGET|RUSTFLAGS|INCREMENTAL|RUSTC)|PROFILE_.*|REGISTRIES_.*_INDEX|TARGET_(D[^I].*|[^D].*)|UNSTABLE_.*|PATHS)$"
 
 # These change what rustc says about itself.
 const COMPILER_VARIABLES = ["LD_LIBRARY_PATH", "RUSTC_BOOTSTRAP", "RUST_TARGET_PATH"]
@@ -58,6 +58,18 @@ pure merged(lower: Any, upper: Any, what: Str) -> Result[Any, Error] {
     return Err(tables.PlanError.Malformed(f"two configuration files disagree about the type of {what}"))
   }
   upper
+}
+
+## The index of each registry that the configuration names.
+export pure registries(config: Map[Any]) -> Result[Map[Str], Error] {
+  var found: Map[Str] = {}
+  for {key, value} in tables.table(config, "registries")? {
+    let index = tables.text(value.require(Map[Any])?, "index")?
+    if index != "" {
+      found[key] = index
+    }
+  }
+  found
 }
 
 ## Read the configuration that applies in `project`. A nearer directory wins over a farther one, and Cargo's home comes last.

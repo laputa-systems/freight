@@ -121,7 +121,8 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let tools = capture_document.compiler(Path(request.toolchain), config, options.target)?
   let locked = lockfile.read(root / "Cargo.lock")?
   let unpacked = crates.unpacked(lockfile.external(locked), Path(request.crates), offline:)?
-  let space = workspace.read(root, locked, unpacked, {host: tools.host, target: tools.target, cfgs: tools.cfgs})?
+  let registries = configuration.registries(config)?
+  let space = workspace.read(root, locked, unpacked, registries, {host: tools.host, target: tools.target, cfgs: tools.cfgs})?
   let selected = if options.all_members { space.members } else { space.defaults }
   let profile = if options.release { "release" } else { "dev" }
   let found = units.plan(
@@ -131,11 +132,6 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
       incremental: incremental(config, ambient)?, target: tools.target, explicit_target: options.target != "",
     ),
   )?
-  for unit in found.units {
-    if unit.profile.incremental {
-      return Err(tables.unsupported(f"incremental compilation, which {unit.package} asks for"))
-    }
-  }
   check_compiler(tools.version, space, found)?
   let capture = capture_document.document(tools, root, root, space.details, found.units, found.roots)?
   let sources = capture.sources.extend([capture_source.describe(file)? for file in space.above])

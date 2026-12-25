@@ -1,0 +1,12 @@
+[registries.private]
+index = "sparse+https://crates.17166969.xyz/current/registry/"
+
+[source.crates-io]
+replace-with = "vendored"
+
+[source.private]
+registry = "sparse+https://crates.17166969.xyz/current/registry/"
+replace-with = "vendored"
+
+[source.vendored]
+directory = "vendor"

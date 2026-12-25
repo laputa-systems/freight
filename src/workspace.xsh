@@ -42,7 +42,7 @@ type Local = {manifest: manifest.Manifest, layout: manifest.Layout, member: Bool
 const WORKSPACE_FIELDS = [
   "members", "default-members", "exclude", "resolver", "package", "dependencies", "lints", "metadata",
 ]
-const VIRTUAL_FIELDS = ["workspace", "profile"]
+const VIRTUAL_FIELDS = ["workspace", "profile", "patch"]
 
 pure stale(what: Str) -> Error {
   tables.PlanError.Stale(f"Cargo.lock is out of date: {what}")
@@ -115,14 +115,15 @@ proc check_resolver(document: Map[Any], shared: Map[Any]) -> Result[Unit, Error]
   }
 }
 
-# Packages with a directory by their keys in the lockfile: the members, and what they reach through path dependencies. A member's path dependency inside the workspace is a member too.
+# Packages with a directory by their keys in the lockfile: the members, what they reach through path dependencies, and `patched`. A member's path dependency inside the workspace is a member too.
 proc local_packages(
   root: Path, document: Map[Any], shared: manifest.Shared, locked: Map[lockfile.Locked], known_folders: Map[List[Str]],
+  patched: List[Path],
 ) -> Result[Map[Local], Error] {
   let listed = directories(root, tables.words(shared.workspace, "members")?, known_folders)?
   var members = [dir for dir in listed if ! is_excluded(root, dir, shared)?]
   members += [root] when "package" in document
-  var others: List[Path] = []
+  var others = patched
   var found: Map[Local] = {}
   var seen = set.from([root / "no package"])
   while ! (members.is_empty() and others.is_empty()) {
@@ -137,10 +138,11 @@ proc local_packages(
 
     seen = seen.add(dir)
     let own = if dir == root { document } else { toml.read(dir / "Cargo.toml")?.require(Map[Any])? }
-    if dir != root and "workspace" in own {
-      return Err(tables.unsupported(f"the path dependency {dir.display()}, which has a workspace of its own"))
+    if member and dir != root and "workspace" in own {
+      return Err(tables.PlanError.Malformed(f"the member {dir.display()} has a workspace of its own"))
     }
-    let known = if member { shared } else { manifest.Shared(root: dir, workspace: {}) }
+    let known = if member { shared } else { {...shared, root: dir, workspace: tables.table(own, "workspace")?} }
+    tables.only(known.workspace, WORKSPACE_FIELDS, f"the workspace table in {dir.display()}")?
     let layout = manifest.layout(dir)?
     let package = manifest.parse(own, dir, layout, "", known)?
     let key = lockfile.key(package.name, package.version, "")
@@ -163,19 +165,59 @@ proc local_packages(
   found
 }
 
+# Whether a locked package is what a manifest asks for, before anything is patched.
 pure fits(wanted: manifest.Requirement, key: Str, item: lockfile.Locked, locals: Map[Local]) -> Result[Bool, Error] {
   if item.name != wanted.package or ! semver.accepts(wanted.version, item.version)? {
     return Ok(false)
   }
-  if wanted.path == "" { item.source != "" } else { key in locals and locals.get(key)?.manifest.root == Path(wanted.path) }
+  if wanted.path == "" { item.source == wanted.source } else { key in locals and locals.get(key)?.manifest.root == Path(wanted.path) }
 }
 
-## Read the workspace in `root`. `locked` is its lockfile and `unpacked` the directory of each package that has a checksum, by that checksum.
+# The locked packages that take the place of those from crates.io, by name and version.
+pure replacements(
+  patches: List[manifest.Requirement], locked: Map[lockfile.Locked], locals: Map[Local],
+) -> Result[Map[Str], Error] {
+  var found: Map[Str] = {}
+  for patch in patches {
+    let keys = [key for {key, value} in locked if fits(patch, key, value, locals)?]
+    if keys.is_empty() {
+      return Err(stale(f"it does not list the patch {patch.name}"))
+    }
+    if keys.len() > 1 {
+      return Err(tables.unsupported(f"the patch {patch.name}, which {keys.len()} locked versions satisfy"))
+    }
+    let item = locked.get(keys[0])?
+    let release = f"{item.name} {item.version}"
+    if release in found {
+      return Err(tables.PlanError.Malformed(f"two patches are {release}"))
+    }
+    found[release] = keys[0]
+  }
+  found
+}
+
+pure candidates(
+  wanted: manifest.Requirement, among: List[Str], locked: Map[lockfile.Locked], locals: Map[Local], replaced: Map[Str],
+) -> Result[List[Str], Error] {
+  collect {
+    for key in among {
+      let item = locked.get(key)?
+      let patch = replaced.get(f"{item.name} {item.version}") ?? ""
+      if wanted.source != manifest.CRATES_IO or patch == "" {
+        yield key when fits(wanted, key, item, locals)?
+      } else if key == patch {
+        yield key when item.name == wanted.package and semver.accepts(wanted.version, item.version)?
+      }
+    }
+  }
+}
+
+## Read the workspace in `root`. `locked` is its lockfile `unpacked` the directory of each package that has a checksum, by that checksum, and `registries` the index of each registry that the configuration names.
 export proc read(
-  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], on: Platforms,
+  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], registries: Map[Str], on: Platforms,
 ) -> Result[Workspace, Error] {
   let document = toml.read(root / "Cargo.toml")?.require(Map[Any])?
-  let shared = manifest.Shared(root:, workspace: tables.table(document, "workspace")?)
+  let shared = manifest.Shared(root:, workspace: tables.table(document, "workspace")?, registries:)
   tables.only(shared.workspace, WORKSPACE_FIELDS, "the workspace table")?
   if "package" not in document {
     tables.only(document, VIRTUAL_FIELDS, "the workspace manifest")?
@@ -196,7 +238,19 @@ export proc read(
   check_resolver(document, shared.workspace)?
   let patterns = tables.words(shared.workspace, "members")?.extend(tables.words(shared.workspace, "default-members")?)
   let known_folders = folders(root, patterns)?
-  let locals = local_packages(root, document, shared, locked, known_folders)?
+  let patch_tables = tables.table(document, "patch")?
+  for source in patch_tables.keys() {
+    if source != "crates-io" {
+      return Err(tables.unsupported(f"[patch.'{source}'], which replaces packages of something else than crates-io"))
+    }
+  }
+  let patches = [
+    manifest.replacement(name, value, shared)?
+    for {key: name, value} in tables.table(patch_tables, "crates-io")?
+  ]
+  let patched = [Path(patch.path) for patch in patches if patch.path != ""]
+  let locals = local_packages(root, document, shared, locked, known_folders, patched)?
+  let replaced = replacements(patches, locked, locals)?
 
   var ids: Map[Str] = {}
   for {key, value: item} in locked {
@@ -246,7 +300,7 @@ export proc read(
       locals.get(key)?.manifest
     } else {
       let dir = unpacked.get(item.checksum)?
-      let unshared = manifest.Shared(root: dir, workspace: {})
+      let unshared = manifest.Shared(root: dir, workspace: {}, registries: {})
       let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, manifest.layout(dir)?, item.source, unshared)?
       {...read, details: {...read.details, id: id}}
     }
@@ -259,21 +313,18 @@ export proc read(
     var unlocked: List[Str] = []
     var claimed = set.from([key])
     for wanted in own.requirements {
-      let candidates = [
-        to for to in item.dependencies
-        if fits(wanted, to, locked.get(to)?, locals)?
-      ]
-      if candidates.is_empty() {
+      let found = candidates(wanted, item.dependencies, locked, locals, replaced)?
+      if found.is_empty() {
         if member or (! wanted.optional and wanted.kind != manifest.Dev) {
           return Err(stale(f"{item.name} {item.version} needs {wanted.package} {wanted.version}"))
         }
         unlocked += [wanted.name]
         continue
       }
-      if candidates.len() > 1 {
-        return Err(tables.unsupported(f"the dependency {wanted.name} of {item.name}, which {candidates.len()} locked versions satisfy"))
+      if found.len() > 1 {
+        return Err(tables.unsupported(f"the dependency {wanted.name} of {item.name}, which {found.len()} locked versions satisfy"))
       }
-      let to = candidates[0]
+      let to = found[0]
       let name = if wanted.renamed { wanted.name.replace("-", with: "_") } else { "" }
       claimed = claimed.add(to)
       names = names.push(ids.get(to)?, name)

@@ -111,6 +111,22 @@ test a_plan_is_made_again_when_a_manifest_or_configuration_changes { |ctx|
   test.ok(! refused.ok and "Cargo.lock is out of date" in refused.message, refused.message)?
 }
 
+test a_plan_is_made_again_when_a_patch_or_a_registry_changes { |ctx|
+  let project = builds.fixture(ctx, "sources")?
+  follows(project, "a first plan")?
+  let edits: List[Edit] = [
+    {name: "a patched package", file: "forks/inner/Cargo.toml", old: "edition = \"2021\"", new: "edition = \"2018\""},
+    {name: "a workspace that a dependency has for itself", file: "apart/Cargo.toml", old: "dead_code = \"forbid\"", new: "dead_code = \"deny\""},
+  ]
+  for edit in edits {
+    apply(project, edit)?
+    changes(project, edit.name)?
+  }
+  apply(project, {name: "a registry", file: ".cargo/config.toml", old: "[registries.private]", new: "[registries.other]"})?
+  let refused = plan(project, [])?
+  test.ok(! refused.ok and "the registry private" in refused.message, refused.message)?
+}
+
 test a_plan_is_made_again_for_other_arguments_variables_and_toolchains { |ctx|
   let project = with_own_toolchain(builds.fixture(ctx, "features")?)?
   follows(project, "a first plan")?

@@ -1,0 +1,63 @@
+[package]
+name = "xshi"
+version = "0.0.1"
+edition = "2024"
+# The process tests in `tests/` are targets of the root package, whose `xsh`
+# program they start.
+autotests = false
+publish = false
+
+[dependencies]
+fz = { path = "../../third_party/fz" }
+libc = { version = "0.2" }
+rustc-hash = { version = "2.1.3" }
+rustix = { package = "laputa-rustix", version = "1.1.7", registry = "mycrates", features = ["event", "fs", "pipe", "process", "stdio", "system", "termios", "time"] }
+sha2 = { version = "0.11" }
+xsh = { path = "../..", default-features = false, features = ["net", "tools"] }
+xsh-fs = { path = "../xsh-fs" }
+xsh-root = { path = "../xsh-root" }
+
+[features]
+default = []
+benchmark = []
+# Laputa's guest build still names this feature; it selects nothing.
+laputa-asterinas = []
+
+[dev-dependencies]
+laputa-ptytest = "0.5"
+rustybench = "0.6"
+tempfile = "3"
+# `xsh/default` is the feature set every other test build of `xsh` selects.
+# Without it the harnesses would build the `xsh` library a second time.
+xsh = { path = "../.." }
+
+[[bin]]
+# Not a release product: Laputa's seed still builds this target from source.
+name = "xshi"
+path = "src/main.rs"
+
+[[bench]]
+name = "bench"
+harness = false
+required-features = ["benchmark"]
+
+[[test]]
+name = "stdlib_preparation"
+path = "tests/stdlib_preparation.rs"
+
+[lints.clippy]
+nursery = { level = "allow", priority = -2 }
+pedantic = { level = "allow", priority = -2 }
+complexity = { level = "deny", priority = -2 }
+correctness = { level = "deny", priority = -2 }
+perf = { level = "deny", priority = -2 }
+restriction = { level = "allow", priority = -2 }
+suspicious = { level = "deny", priority = -2 }
+cargo = { level = "deny", priority = -1 }
+style = { level = "deny", priority = -1 }
+blanket_clippy_restriction_lints = { level = "allow", priority = 0 }
+wildcard_imports = { level = "deny", priority = 0 }
+disallowed_types = { level = "deny", priority = 1 }
+single_call_fn = { level = "allow", priority = 1 }
+multiple_crate_versions = { level = "allow", priority = 1 }
+too_many_arguments = { level = "allow", priority = 1 }

@@ -1,0 +1,9 @@
+[package]
+name = "common"
+version = "1.0.3"
+edition = "2021"
+
+[features]
+default = ["plain"]
+plain = []
+loud = []

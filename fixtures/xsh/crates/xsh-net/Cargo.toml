@@ -1,0 +1,39 @@
+[package]
+name = "xsh-net"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+xsh-root = { path = "../xsh-root" }
+async-executor = { package = "laputa-async-executor", version = "=0.4.0", registry = "mycrates" }
+async-io = { package = "laputa-async-io", version = "=0.4.0", registry = "mycrates" }
+async-net = { package = "laputa-async-net", version = "=0.4.0", registry = "mycrates" }
+crossbeam-channel = "0.5"
+futures-lite = { package = "laputa-futures-lite", version = "=0.4.0", registry = "mycrates", default-features = false, features = ["race", "std"] }
+h12tiny-client = { version = "=0.10.0", default-features = false, features = ["http1", "http2", "tls"] }
+graviola = { package = "laputa-graviola", version = "=0.4.5" }
+graviola-cpu = { path = "../graviola-cpu" }
+webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["std"] }
+hickory-proto = { package = "laputa-hickory-proto", version = "=0.26.3", registry = "mycrates", default-features = false }
+futures-io = "0.3"
+h2 = { package = "laputa-h2-futures-lite", version = "=0.4.20-beta.3", default-features = false }
+http = "1"
+http-body-util = "0.1"
+httparse = "1.10.1"
+hyper = { package = "laputa-hyper-futures-lite", version = "=1.12.0-beta.2", default-features = false, features = ["client", "http1", "http2"] }
+libc = "0.2"
+rustix = { package = "laputa-rustix", version = "1.1.7", registry = "mycrates", features = ["net"] }
+rustc-hash = "2.1.3"
+rustls = { version = "0.23.41", default-features = false, features = ["std", "tls12"] }
+rustls-graviola = { package = "laputa-rustls-graviola", version = "=0.4.0" }
+rustls-pemfile = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustls-platform-verifier = "0.7.0"
+
+[dev-dependencies]
+tempfile = "3"

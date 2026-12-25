@@ -1,0 +1,28 @@
+[package]
+name = "source-app"
+version = "0.1.0"
+edition = "2021"
+description = "Dependencies from every kind of source"
+autobins = false
+
+[[bin]]
+name = "source-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "another"
+path = "src/another.rs"
+
+[lints]
+workspace = true
+
+[hints]
+mostly-unused = true
+
+[dependencies]
+apart = { path = "../apart" }
+common = { workspace = true, default_features = true }
+outer = { version = "1", default_features = false }
+swapped-directly = { package = "swapped", version = "1", registry = "private" }
+twin = "1"
+twin-private = { package = "twin", version = "1", registry = "private" }

@@ -1,0 +1,18 @@
+[package]
+name = "xsh-registry"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+native-tests = []
+tools = []
+
+[lints]
+workspace = true
+
+# The tests see the `test` module and its records, which only exist with
+# native-tests, so `cargo test -p xsh-registry` checks their contracts too.
+[dev-dependencies]
+xsh-registry = { path = ".", features = ["native-tests"] }

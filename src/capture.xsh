@@ -101,9 +101,6 @@ pure checked_unit(raw: Any) -> Result[model.BuildUnit, Error] {
   if json.encode(unit.profile.trim_paths)? != "\"none\"" {
     return Err(CaptureError.Unsupported(f"trim-paths in {what}"))
   }
-  if unit.profile.incremental {
-    return Err(CaptureError.Unsupported(f"incremental compilation in {what}"))
-  }
   let {kind, crate_types, src_path, edition, ..} = unit.target
   let {name, opt_level, lto, debug_assertions, overflow_checks, rpath, incremental, panic, ..} = unit.profile
   let dependencies = [
