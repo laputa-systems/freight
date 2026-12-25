@@ -570,14 +570,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fz"
-version = "0.1.0"
-dependencies = [
- "laputa-rustix",
- "libc",
-]
-
-[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1179,6 +1171,16 @@ dependencies = [
  "laputa-fastrand",
  "laputa-parking",
  "pin-project-lite",
+]
+
+[[package]]
+name = "laputa-fz"
+version = "0.1.0"
+source = "sparse+https://crates.17166969.xyz/current/registry/"
+checksum = "417dc6ff363ebd1de31eff12cfe794b4c18c2cf03115014b2edc0ddd95a64b4e"
+dependencies = [
+ "laputa-rustix",
+ "libc",
 ]
 
 [[package]]
@@ -2647,7 +2649,6 @@ dependencies = [
  "fastrand",
  "flate2",
  "futures-rustls",
- "fz",
  "graviola-cpu",
  "http",
  "indexmap",
@@ -2658,6 +2659,7 @@ dependencies = [
  "laputa-deser-toml",
  "laputa-deser-value",
  "laputa-deser-yaml",
+ "laputa-fz",
  "laputa-graviola",
  "laputa-h2-futures-lite",
  "laputa-ignore",
@@ -2803,7 +2805,7 @@ dependencies = [
 name = "xshi"
 version = "0.0.1"
 dependencies = [
- "fz",
+ "laputa-fz",
  "laputa-ptytest",
  "laputa-rustix",
  "libc",
