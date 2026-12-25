@@ -15,8 +15,8 @@ export type Settings = {
   config_env: Map[Str],
 }
 
-## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start.
-export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]]}
+## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for.
+export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str]}
 
 type Names = {hash: Str, dir: Str, task: Str}
 type Closure = {to_link: List[Int], plugins: List[Int]}
@@ -527,9 +527,6 @@ pure compile_task(
   if "bin" in unit.target.kind {
     env["CARGO_BIN_NAME"] = unit.target.name
   }
-  if unit.package in primary {
-    env["CARGO_PRIMARY_PACKAGE"] = "1"
-  }
   for dependency in unit.dependencies {
     if is_run(units[dependency.index]) {
       env["OUT_DIR"] = names.get(f"{dependency.index}")?.dir + "/out"
@@ -733,5 +730,10 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
       }
     }
   }
-  Plan(tasks:, early:)
+  let asked: List[Str] = collect {
+    for index, unit in capture.units {
+      yield names.get(f"{index}")?.hash when unit.package in primary and ! is_run(unit)
+    }
+  }
+  Plan(tasks:, early:, primary: asked)
 }

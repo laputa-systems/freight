@@ -70,7 +70,7 @@ export pure record(
 ) -> Result[kept.Kept, Error] {
   kept.Kept(
     key:, inputs: found, config_env: capture.config_env, chosen: configured_env(capture.config_env, ambient),
-    tasks: [kept.saved(task)? for task in made.tasks], early: made.early,
+    tasks: [kept.saved(task)? for task in made.tasks], early: made.early, primary: made.primary,
   )
 }
 
@@ -104,7 +104,7 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
 
 ## Run what is out of date in `target` with at most `jobs` tasks and compiler threads at once. With `only_plan` nothing runs.
 export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool) -> Result[Unit, Error] {
-  let {tasks, early} = plan
+  let {tasks, early, primary} = plan
   forget_changed_env(tasks, graph.env_dir(settings))?
   if only_plan {
     print f"{make.plan_tasks(tasks)?.len()} tasks"
@@ -112,7 +112,10 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
   }
   let pool = target / ".freight/jobserver"
   jobserver.create(pool, jobs)?
-  env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
+  env ({
+    FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? "",
+    FREIGHT_PRIMARY: primary.join(","),
+  }) {
     make.run_tasks(tasks, jobs, pool: pool, early:)?
   }
   print f"{tasks.len()} units are complete"

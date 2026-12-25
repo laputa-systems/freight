@@ -270,6 +270,20 @@ test a_build_without_cargo_follows_its_plan { |ctx|
   test.eq(said, "third\n")?
 }
 
+test another_selection_compiles_nothing_again { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  let selections = [["-p", "app"], ["--workspace"], ["-p", "app"]]
+  for index, selection in selections {
+    let label = f"build {index + 1}, {selection.join(" ")}"
+    let ours = builds.workspace(project, ["--release", @selection])?
+    let theirs = builds.cargo(project, [], selection:)?
+    test.eq([ours.exit_code, theirs.exit_code], [0, 0], f"{label}: the exit codes")?
+    test.eq(recording.units_run(ours), recording.units_run(theirs), f"{label}: the units")?
+    test.eq(recording.units_run(ours).is_empty(), index > 0, f"{label}: only the first compiles")?
+    builds.same_runs(project, theirs, ours, label)?
+  }
+}
+
 proc large_crate(project: builds.Project) -> Result[Path, Error] {
   let source = project.base / "large"
   let dir = source / "wide-1.0.0"

@@ -164,7 +164,7 @@ proc child_env() [env, error] -> Result[Map[Bytes], Error] {
   var inherited: Map[Bytes] = {}
   for entry in env.entries()? {
     let name = entry.name.utf8()?
-    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "XSH_MODULE_PATH"] {
+    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "FREIGHT_PRIMARY", "XSH_MODULE_PATH"] {
       inherited[name] = entry.value
     }
   }
@@ -352,6 +352,10 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
   out_dir.mkdir(parents: true)?
 
   var environment = child_env()?
+  # Another selection of packages must not compile a unit again, so this is no part of the task.
+  if Path(spec.unit).name() in e"FREIGHT_PRIMARY"?.split(",") {
+    environment["CARGO_PRIMARY_PACKAGE"] = b"1"
+  }
   var search_paths: List[model.SearchPath] = []
   var link_words: List[Str] = []
   var flag_words: List[Str] = []

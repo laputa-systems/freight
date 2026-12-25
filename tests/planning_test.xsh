@@ -167,12 +167,7 @@ test a_planned_build_runs_what_cargo_runs { |ctx|
     test.eq(planned.exit_code, 0, name)?
     test.eq([program for program in planned.programs.keys() if Path(program).name() == "cargo"], [], "cargo runs")?
     let pair = builds.both(project, [])?
-    let freight = json.decode(builds.vendored(project, json.encode(pair.freight)?)?)?.require(recording.Recording)?
-    let found = recording.compare(
-      pair.cargo, builds.target(project, "cargo").display(), freight, builds.target(project, "freight").display(),
-    )?
-    test.eq([f"{row.key}: {row.what}" for row in found.differences], [], name)?
-    test.ok(found.compared > 0, "at least one run is compared")?
+    builds.same_runs(project, pair.cargo, pair.freight, name)?
   }
 }
 
