@@ -2,7 +2,7 @@
 use capture_source
 
 ## The version of the capture document that this Freight reads and writes.
-export const CAPTURE_VERSION = 2
+export const CAPTURE_VERSION = 3
 
 ## One crate target of a package.
 export type Target = {

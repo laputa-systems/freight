@@ -18,7 +18,8 @@ export type Pair = {cargo: recording.Recording, freight: recording.Recording}
 ## The build that Cargo describes and the one that Freight plans, for the same state of a project.
 export type Documents = {cargo: capture_model.Capture, freight: capture_model.Capture}
 
-pure cache(project: Project) -> Path {
+## Where the planner finds the locked packages of a fixture, unpacked.
+export pure cache(project: Project) -> Path {
   project.base / "crates"
 }
 
@@ -76,6 +77,14 @@ export proc plan_command(project: Project, arguments: List[Str]) -> Result[List[
   script("plan.xsh", [
     project.toolchain.display(), project.root.display(), cache(project).display(),
     (project.base / "capture.json").display(), "--", "--offline", @arguments,
+  ])?
+}
+
+## The command that plans and builds the project without Cargo and without a network.
+export proc workspace_command(project: Project, options: List[Str], arguments: List[Str]) -> Result[List[Str], Error] {
+  script("freight.xsh", [
+    project.toolchain.display(), project.root.display(), target(project, "freight").display(), "--crates",
+    cache(project).display(), @options, "--", "--offline", @arguments,
   ])?
 }
 

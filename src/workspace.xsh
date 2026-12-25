@@ -21,7 +21,7 @@ export type Package = {
   unlocked: List[Str],
 }
 
-## A workspace. `members` and `defaults` are package IDs: all members, and those that Cargo builds without `--workspace`. `packages` has those that apply to the host or the target, and `details` also the other local ones.
+## A workspace. `members` and `defaults` are package IDs: all members, and those that Cargo builds without `--workspace`. `packages` has those that apply to the host or the target, and `details` also the other local ones. The rest is what the plan depends on besides manifests: `layouts` has every local package's by its directory, `folders` the directories in each one that a member pattern names, and `above` the manifests that would make this project part of another workspace.
 export type Workspace = {
   root: Path,
   document: Map[Any],
@@ -29,12 +29,15 @@ export type Workspace = {
   members: List[Str],
   defaults: List[Str],
   details: List[capture_document.PackageDetails],
+  layouts: Map[manifest.Layout],
+  folders: Map[List[Str]],
+  above: List[Path],
 }
 
 ## The two platforms of a build.
 export type Platforms = {host: Str, target: Str, cfgs: Map[List[Str]]}
 
-type Local = {manifest: manifest.Manifest, member: Bool}
+type Local = {manifest: manifest.Manifest, layout: manifest.Layout, member: Bool}
 
 const WORKSPACE_FIELDS = [
   "members", "default-members", "exclude", "resolver", "package", "dependencies", "lints", "metadata",
@@ -53,22 +56,43 @@ pure path_id(root: Path, name: Str, version: Str) -> Result[Str, Error] {
   if root.name() == name { f"path+file://{dir}#{version}" } else { f"path+file://{dir}#{name}@{version}" }
 }
 
-proc directories(root: Path, patterns: List[Str]) -> Result[List[Path], Error] {
-  var found: List[Path] = []
+pure is_pattern(name: Str) -> Bool {
+  "*" in name or "?" in name or "[" in name
+}
+
+## The names of the directories in `dir`.
+export proc folder(dir: Path) -> Result[List[Str], Error] {
+  [entry.name for entry in fs.children(dir, ordered: true)? if entry.path.is_dir()?]
+}
+
+proc folders(root: Path, patterns: List[Str]) -> Result[Map[List[Str]], Error] {
+  var found: Map[List[Str]] = {}
   for pattern in patterns {
-    if ! ("*" in pattern or "?" in pattern or "[" in pattern) {
-      found += [(root / pattern).normalize()]
-      continue
-    }
+    continue when ! is_pattern(pattern)
+
     let base = Path(pattern).parent().display()
-    if Path(pattern).name() != "*" or "*" in base or "?" in base or "[" in base {
+    if Path(pattern).name() != "*" or is_pattern(base) {
       return Err(tables.unsupported(f"the workspace member pattern '{pattern}'"))
     }
-    for entry in fs.children(root / base)? {
-      found += [(root / base / entry.name).normalize()] when entry.path.is_dir()?
-    }
+    let dir = (root / base).normalize()
+    found[dir.display()] = folder(dir)?
   }
   found
+}
+
+pure directories(root: Path, patterns: List[Str], known: Map[List[Str]]) -> Result[List[Path], Error] {
+  collect {
+    for pattern in patterns {
+      if is_pattern(pattern) {
+        let dir = (root / Path(pattern).parent()).normalize()
+        for name in known.get(dir.display())? {
+          yield dir / name
+        }
+      } else {
+        yield (root / pattern).normalize()
+      }
+    }
+  }
 }
 
 # An exclusion covers what is below it, except below a member that is listed without a pattern.
@@ -93,9 +117,9 @@ proc check_resolver(document: Map[Any], shared: Map[Any]) -> Result[Unit, Error]
 
 # Packages with a directory by their keys in the lockfile: the members, and what they reach through path dependencies. A member's path dependency inside the workspace is a member too.
 proc local_packages(
-  root: Path, document: Map[Any], shared: manifest.Shared, locked: Map[lockfile.Locked],
+  root: Path, document: Map[Any], shared: manifest.Shared, locked: Map[lockfile.Locked], known_folders: Map[List[Str]],
 ) -> Result[Map[Local], Error] {
-  let listed = directories(root, tables.words(shared.workspace, "members")?)?
+  let listed = directories(root, tables.words(shared.workspace, "members")?, known_folders)?
   var members = [dir for dir in listed if ! is_excluded(root, dir, shared)?]
   members += [root] when "package" in document
   var others: List[Path] = []
@@ -117,13 +141,14 @@ proc local_packages(
       return Err(tables.unsupported(f"the path dependency {dir.display()}, which has a workspace of its own"))
     }
     let known = if member { shared } else { manifest.Shared(root: dir, workspace: {}) }
-    let package = manifest.parse(own, dir, "", known)?
+    let layout = manifest.layout(dir)?
+    let package = manifest.parse(own, dir, layout, "", known)?
     let key = lockfile.key(package.name, package.version, "")
     if key not in locked {
       return Err(stale(f"it does not list {package.name} {package.version}"))
     }
     let id = path_id(dir, package.name, package.version)?
-    found[key] = Local(manifest: {...package, details: {...package.details, id: id}}, member:)
+    found[key] = Local(manifest: {...package, details: {...package.details, id: id}}, layout:, member:)
     for item in package.requirements {
       continue when item.path == ""
 
@@ -155,17 +180,23 @@ export proc read(
   if "package" not in document {
     tables.only(document, VIRTUAL_FIELDS, "the workspace manifest")?
   }
+  var above: List[Path] = []
   if "workspace" not in document {
     var dir = root.parent()
     while dir != dir.parent() {
-      if (dir / "Cargo.toml").exists()? {
-        return Err(tables.unsupported(f"a project below another manifest, {(dir / "Cargo.toml").display()}"))
-      }
+      above += [dir / "Cargo.toml"]
       dir = dir.parent()
     }
   }
+  for file in above {
+    if file.exists()? {
+      return Err(tables.unsupported(f"a project below another manifest, {file.display()}"))
+    }
+  }
   check_resolver(document, shared.workspace)?
-  let locals = local_packages(root, document, shared, locked)?
+  let patterns = tables.words(shared.workspace, "members")?.extend(tables.words(shared.workspace, "default-members")?)
+  let known_folders = folders(root, patterns)?
+  let locals = local_packages(root, document, shared, locked, known_folders)?
 
   var ids: Map[Str] = {}
   for {key, value: item} in locked {
@@ -216,7 +247,7 @@ export proc read(
     } else {
       let dir = unpacked.get(item.checksum)?
       let unshared = manifest.Shared(root: dir, workspace: {})
-      let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, item.source, unshared)?
+      let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, manifest.layout(dir)?, item.source, unshared)?
       {...read, details: {...read.details, id: id}}
     }
     if own.name != item.name or own.version != item.version {
@@ -270,7 +301,7 @@ export proc read(
   }
 
   let members = [ids.get(key)? for key in first]
-  let chosen = directories(root, tables.words(shared.workspace, "default-members")?)?
+  let chosen = directories(root, tables.words(shared.workspace, "default-members")?, known_folders)?
   let defaults = if ! chosen.is_empty() {
     [local.manifest.details.id for local in locals.values() if local.manifest.root in chosen]
   } else if "package" in document {
@@ -280,5 +311,11 @@ export proc read(
   }
   let used = [package.manifest.details for package in packages.values()]
   let unused = [local.manifest.details for local in locals.values() if local.manifest.details.id not in packages]
-  Workspace(root:, document:, packages:, members:, defaults:, details: used.extend(unused))
+  var layouts: Map[manifest.Layout] = {}
+  for local in locals.values() {
+    layouts[local.manifest.root.display()] = local.layout
+  }
+  Workspace(
+    root:, document:, packages:, members:, defaults:, details: used.extend(unused), layouts:, folders: known_folders, above:,
+  )
 }

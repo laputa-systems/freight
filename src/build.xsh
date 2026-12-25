@@ -1,143 +1,9 @@
-##! Builds a captured project with Buildlib. It never starts Cargo.
-use c_build as make
+##! Builds a captured project. It never starts Cargo.
 use capture_model as model
 use capture_source
-use graph
-use jobserver
-use launch_model as launch
-
-## A build that cannot start.
-error BuildError = Unsupported | ToolchainChanged
-
-pure configured_env(capture: model.Capture, ambient: Map[Bytes]) -> Map[Str] {
-  var chosen: Map[Str] = {}
-  for entry in capture.config_env {
-    if entry.value.force or entry.key not in ambient {
-      chosen[entry.key] = entry.value.value
-    }
-  }
-  chosen
-}
-
-proc ambient_env() [env, error] -> Result[Map[Bytes], Error] {
-  var found: Map[Bytes] = {}
-  for entry in env.entries()? {
-    found[entry.name.utf8()?] = entry.value
-  }
-  found
-}
-
-type RustcRecord = {path: Str, modified: Int, size: Int, version: Str}
-
-proc rustc_version(rustc: Path, cache: Path) [fs, process, env, error] -> Result[Str, Error] {
-  let stat = fs.stat(rustc, follow_symlinks: true)?
-  if cache.exists()? {
-    let known = json.read(cache)?.require(RustcRecord)?
-    if known.path == rustc.display() and known.modified == stat.mtime_ns and known.size == stat.size {
-      return known.version
-    }
-  }
-  let version = run.text $rustc -vV
-  cache.parent().mkdir(parents: true)?
-  let record = RustcRecord(path: rustc.display(), modified: stat.mtime_ns, size: stat.size, version:)
-  cache.write_atomic(json.encode(record)?)?
-  version
-}
-
-type SavedTask = {
-  name: Str,
-  outputs: List[Str],
-  deps: List[Str],
-  argv: List[Str],
-  cwd: Str,
-  env: Record,
-  depfile: Str,
-  stamp: Str,
-}
-
-type PlanKey = {key: Str}
-
-type SavedPlan = {key: Str, tasks: List[SavedTask], early: Map[List[Str]]}
-
-pure saved(task: make.MakeTask) -> Result[SavedTask, Error] {
-  SavedTask(
-    name: task.name,
-    outputs: [file.display() for file in task.outputs],
-    deps: task.deps,
-    argv: make.argv_text(task.argv)?,
-    cwd: task.cwd.display(),
-    env: task.env,
-    depfile: task.depfile.display(),
-    stamp: task.stamp.display(),
-  )
-}
-
-pure restored(task: SavedTask) -> make.MakeTask {
-  {
-    name: task.name,
-    outputs: [Path(file) for file in task.outputs],
-    inputs: [],
-    deps: task.deps,
-    argv: [@task.argv],
-    cwd: Path(task.cwd),
-    env: task.env,
-    depfile: Path(task.depfile),
-    stamp: Path(task.stamp),
-  }
-}
-
-# The tasks of a capture. Planning costs more than every check of a build with nothing to do, so an unchanged plan is read back.
-proc planned(
-  capture_file: Path, capture: model.Capture, settings: graph.Settings, store: Path,
-) [fs, error] -> Result[graph.Plan, Error] {
-  let planner = [capture_source.describe(entry.path)? for entry in fs.children(settings.launcher.parent())?]
-  let key = json.encode({
-    capture: capture_source.describe(path.absolute(capture_file)?)?,
-    planner: planner,
-    target_dir: settings.target_dir,
-    xsh: settings.xsh.display(),
-    wrapper: settings.wrapper,
-    config_env: settings.config_env,
-  })?
-  if store.exists()? {
-    let found = json.read(store)?
-    if found.require(PlanKey)?.key == key {
-      let known = found.require(SavedPlan)?
-      return graph.Plan(tasks: [restored(task) for task in known.tasks], early: known.early)
-    }
-  }
-  let made = graph.build_plan(capture, settings)?
-  store.write_atomic(json.encode(SavedPlan(key:, tasks: [saved(task)? for task in made.tasks], early: made.early))?)?
-  made
-}
-
-## Drop the stamps of tasks that read an inherited variable whose value is now different.
-proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] -> Result[Unit, Error] {
-  if ! dir.exists()? {
-    return Ok()
-  }
-  let recorded = set.from([entry.name for entry in fs.children(dir)?])
-  for task in tasks {
-    continue unless task.name in recorded
-
-    let inputs = json.read(dir / task.name)?.require(List[launch.EnvInput])?
-    continue when inputs.is_empty()
-
-    let explicit = json.decode(json.encode(task.env)?)?.require(Map[Str])?
-    for input in inputs {
-      continue when input.name in explicit
-
-      let current = env.get(input.name)
-      let same = match current {
-        Ok(value) => input.present and value == input.value
-        Err(_) => ! input.present
-      }
-      if ! same {
-        task.stamp.remove()?
-      }
-    }
-  }
-}
+use inputs
+use kept
+use replay
 
 # A signal without a hook leaves the exit status of a failure, and HUP also leaves every running task.
 on HUP [process] {
@@ -154,40 +20,26 @@ on TERM [process] {
 
 ## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks and compiler threads at once. `--plan` stops before running anything. A second build of the same directory waits for the first.
 cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan = false) {
-  let ambient = ambient_env()?
-  for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
-    if name in ambient {
-      fail f"unsupported variable {name}: capture again with the flags in Cargo's configuration"
-    }
-  }
+  let ambient = replay.ambient_env()?
   let capture = json.read(capture_file)?.require(model.Capture)?
   let edited = capture_source.changed(capture.sources)?
   if ! edited.is_empty() {
     fail f"changed since the capture: {edited.join(", ")}: capture again"
   }
   let target = path.absolute(target_dir)?
-  (target / ".freight").mkdir(parents: true)?
-  let _lock = fs.lock(target / ".freight/lock")?
-  let settings = graph.Settings(
-    target_dir: target.display(),
-    xsh: applet.current_exe()?,
-    launcher: process.script_path()?.resolve()?.parent() / "launch.xsh",
-    wrapper:,
-    config_env: configured_env(capture, ambient),
-  )
-  if rustc_version(Path(capture.toolchain) / "bin/rustc", target / ".freight/rustc.json")? != capture.rustc_version {
-    fail "the toolchain is not the one that was captured: capture again"
+  let state = target / ".freight"
+  state.mkdir(parents: true)?
+  let _lock = fs.lock(state / "lock")?
+  let settings = replay.settings(target, wrapper)?
+  let key = replay.key(json.encode(capture_source.describe(path.absolute(capture_file)?)?)?, settings)?
+  let known = kept.load(state / "plan", key)
+  let tasks = if known != null and replay.same_env(known, ambient) {
+    kept.plan(known)
+  } else {
+    let made = replay.tasks(capture, settings, ambient)?
+    let nothing = inputs.Inputs(sources: [], layouts: {}, folders: {}, crates: [])
+    kept.save(state / "plan", replay.record(key, nothing, capture, ambient, made)?)?
+    made
   }
-  let {tasks, early} = planned(capture_file, capture, settings, target / ".freight/plan.json")?
-  forget_changed_env(tasks, graph.env_dir(settings))?
-  if plan {
-    print f"{make.plan_tasks(tasks)?.len()} tasks"
-    exit 0
-  }
-  let pool = target / ".freight/jobserver"
-  jobserver.create(pool, jobs)?
-  env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
-    make.run_tasks(tasks, jobs, pool: pool, early:)?
-  }
-  print f"{tasks.len()} units are complete"
+  replay.carry_out(tasks, settings, target, jobs, plan)?
 }

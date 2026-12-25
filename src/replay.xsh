@@ -1,0 +1,119 @@
+##! Carries out planned tasks with Buildlib. It never starts Cargo.
+use c_build as make
+use capture_model as model
+use capture_source
+use graph
+use inputs
+use jobserver
+use kept
+use launch_model as launch
+
+pure configured_env(table: Map[model.ConfigEnv], ambient: Map[Bytes]) -> Map[Str] {
+  var chosen: Map[Str] = {}
+  for entry in table {
+    if entry.value.force or entry.key not in ambient {
+      chosen[entry.key] = entry.value.value
+    }
+  }
+  chosen
+}
+
+## The variables of this process. Compiler flags among them are an error, because the plan does not have them.
+export proc ambient_env() [env, error] -> Result[Map[Bytes], Error] {
+  var found: Map[Bytes] = {}
+  for entry in env.entries()? {
+    found[entry.name.utf8()?] = entry.value
+  }
+  for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
+    if name in found {
+      fail f"unsupported variable {name}: put the flags in Cargo's configuration"
+    }
+  }
+  found
+}
+
+## Where a build puts its results and how it starts compilers, before the variables of Cargo's configuration are added.
+export proc settings(target: Path, wrapper: Str) -> Result[graph.Settings, Error] {
+  graph.Settings(
+    target_dir: target.display(),
+    xsh: applet.current_exe()?,
+    launcher: process.script_path()?.resolve()?.parent() / "launch.xsh",
+    wrapper:,
+    config_env: {},
+  )
+}
+
+## The key under which the tasks of a build are kept: `request` and everything else that decides them, Freight's own files included.
+export proc key(request: Str, settings: graph.Settings) -> Result[Str, Error] {
+  let program = [capture_source.describe(entry.path)? for entry in fs.children(settings.launcher.parent(), ordered: true)?]
+  json.encode({
+    request: request, program: program, library: e"XSH_MODULE_PATH" ?? "", target_dir: settings.target_dir, xsh: settings.xsh.display(),
+    wrapper: settings.wrapper,
+  })?
+}
+
+## Whether the kept tasks have the variables that a build would give them now.
+export pure same_env(known: kept.Kept, ambient: Map[Bytes]) -> Bool {
+  configured_env(known.config_env, ambient) == known.chosen
+}
+
+## Work out the tasks of `capture`.
+export pure tasks(
+  capture: model.Capture, settings: graph.Settings, ambient: Map[Bytes],
+) -> Result[graph.Plan, Error] {
+  graph.build_plan(capture, {...settings, config_env: configured_env(capture.config_env, ambient)})?
+}
+
+## The record that keeps `made`, the tasks of `capture`.
+export pure record(
+  key: Str, found: inputs.Inputs, capture: model.Capture, ambient: Map[Bytes], made: graph.Plan,
+) -> Result[kept.Kept, Error] {
+  kept.Kept(
+    key:, inputs: found, config_env: capture.config_env, chosen: configured_env(capture.config_env, ambient),
+    tasks: [kept.saved(task)? for task in made.tasks], early: made.early,
+  )
+}
+
+# Drop the stamps of tasks that read an inherited variable whose value is now different.
+proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] -> Result[Unit, Error] {
+  if ! dir.exists()? {
+    return Ok()
+  }
+  let recorded = set.from([entry.name for entry in fs.children(dir)?])
+  for task in tasks {
+    continue unless task.name in recorded
+
+    let inputs = json.read(dir / task.name)?.require(List[launch.EnvInput])?
+    continue when inputs.is_empty()
+
+    let explicit = json.decode(json.encode(task.env)?)?.require(Map[Str])?
+    for input in inputs {
+      continue when input.name in explicit
+
+      let current = env.get(input.name)
+      let same = match current {
+        Ok(value) => input.present and value == input.value
+        Err(_) => ! input.present
+      }
+      if ! same {
+        task.stamp.remove()?
+      }
+    }
+  }
+}
+
+## Run what is out of date in `target` with at most `jobs` tasks and compiler threads at once. With `only_plan` nothing runs.
+export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool) -> Result[Unit, Error] {
+  let {tasks, early} = plan
+  forget_changed_env(tasks, graph.env_dir(settings))?
+  if only_plan {
+    print f"{make.plan_tasks(tasks)?.len()} tasks"
+    return Ok()
+  }
+  let pool = target / ".freight/jobserver"
+  jobserver.create(pool, jobs)?
+  env ({FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? ""}) {
+    make.run_tasks(tasks, jobs, pool: pool, early:)?
+  }
+  print f"{tasks.len()} units are complete"
+}

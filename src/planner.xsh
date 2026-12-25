@@ -1,0 +1,154 @@
+##! Works out the build that Cargo would do, without starting Cargo.
+use capture_document
+use capture_model as model
+use capture_source
+use configuration
+use crates
+use features
+use inputs
+use lockfile
+use profiles
+use tables
+use units
+use workspace
+
+## The arguments of `cargo build` that a plan depends on.
+export type Options = {release: Bool, all_members: Bool, target: Str, features: features.Request}
+
+## What to plan: the build of the workspace in `root` with a toolchain. `crates` is where the locked crates are unpacked.
+export type Request = {toolchain: Str, root: Str, crates: Str, options: Options, ambient: configuration.Ambient}
+
+## The arguments of `cargo build`, taken apart. With `offline`, no crate is downloaded.
+export type Arguments = {options: Options, offline: Bool}
+
+## A finished plan. `inputs` is null when a file changed while it was read, so that nobody can tell later which state was planned.
+export type Planned = {capture: model.Capture, inputs: inputs.Inputs?}
+
+## Read the arguments of `cargo build`. One that the planner does not know is an error.
+export pure arguments(words: List[Str]) -> Result[Arguments, Error] {
+  var release = false
+  var all_members = false
+  var offline = false
+  var target = ""
+  var names: List[Str] = []
+  var all = false
+  var default = true
+  var index = 0
+  while index < words.len() {
+    let cut = words[index].split("=", maxsplit: 1)
+    let word = cut[0]
+    index += 1
+    match word {
+      "--release" => { release = true }
+      "-r" => { release = true }
+      "--workspace" => { all_members = true }
+      "--offline" => { offline = true }
+      "--all-features" => { all = true }
+      "--no-default-features" => { default = false }
+      else => {
+        if word not in ["--target", "--features", "-F"] {
+          return Err(tables.unsupported(f"the argument {word}"))
+        }
+        var value = ""
+        if cut.len() > 1 {
+          value = cut[1]
+        } else if index < words.len() {
+          value = words[index]
+          index += 1
+        }
+        if value == "" {
+          return Err(tables.PlanError.Malformed(f"{word} needs a value"))
+        }
+        if word != "--target" {
+          names += value.replace(",", with: " ").words()
+        } else if target != "" {
+          return Err(tables.unsupported("more than one --target"))
+        } else {
+          target = value
+        }
+      }
+    }
+  }
+  Arguments(
+    options: Options(release:, all_members:, target:, features: features.Request(names:, all:, default:)), offline:,
+  )
+}
+
+pure incremental(config: Map[Any], ambient: configuration.Ambient) -> Result[Bool?, Error] {
+  if let asked = ambient.incremental {
+    return asked == "1"
+  }
+  let build = tables.table(config, "build")?
+  if "incremental" in build {
+    return build.get("incremental")?.require(Bool)?
+  }
+  if ambient.ci { false } else { null }
+}
+
+# Cargo refuses a package that asks for a newer compiler.
+pure check_compiler(version: Str, space: workspace.Workspace, plan: units.Plan) -> Result[Unit, Error] {
+  let own = [number as Int for number in version.words()[1].split("-")[0].split(".")]
+  for id in set.from([unit.package for unit in plan.units]) {
+    let package = space.packages.get(id)?.manifest
+    continue when package.rust_version == ""
+
+    let wanted = [number as Int for number in package.rust_version.split(".")]
+    for index, number in wanted {
+      if number > own[index] {
+        return Err(tables.PlanError.Malformed(f"{package.name} {package.version} needs rustc {package.rust_version}"))
+      }
+      break when number < own[index]
+    }
+  }
+}
+
+## Describe the build that `cargo build` does in `project`, the root of a workspace.
+export proc request(toolchain: Path, project: Path, cache: Path, options: Options) -> Result[Request, Error] {
+  Request(
+    toolchain: path.absolute(toolchain)?.display(), root: path.absolute(project)?.resolve()?.display(),
+    crates: path.absolute(cache)?.display(), options:, ambient: configuration.ambient()?,
+  )
+}
+
+## Plan a build. The locked crates that the cache does not have yet are downloaded into it, unless `offline` is set.
+export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
+  let started = time.now()
+  let {options, ambient, ..} = request
+  let root = Path(request.root)
+  let cargo_home = Path(ambient.cargo_home)
+  let absent = [file.display() for file in capture_source.config_files(root, cargo_home) if ! file.exists()?]
+  let config = configuration.read(root, cargo_home)?
+  let tools = capture_document.compiler(Path(request.toolchain), config, options.target)?
+  let locked = lockfile.read(root / "Cargo.lock")?
+  let unpacked = crates.unpacked(lockfile.external(locked), Path(request.crates), offline:)?
+  let space = workspace.read(root, locked, unpacked, {host: tools.host, target: tools.target, cfgs: tools.cfgs})?
+  let selected = if options.all_members { space.members } else { space.defaults }
+  let profile = if options.release { "release" } else { "dev" }
+  let found = units.plan(
+    space, features.resolve(space, selected, options.features)?,
+    units.Goal(
+      selected:, profile:, profile_table: profiles.table(space.document, config, profile)?,
+      incremental: incremental(config, ambient)?, target: tools.target, explicit_target: options.target != "",
+    ),
+  )?
+  for unit in found.units {
+    if unit.profile.incremental {
+      return Err(tables.unsupported(f"incremental compilation, which {unit.package} asks for"))
+    }
+  }
+  check_compiler(tools.version, space, found)?
+  let capture = capture_document.document(tools, root, root, space.details, found.units, found.roots)?
+  let sources = capture.sources.extend([capture_source.describe(file)? for file in space.above])
+  let looked_for = absent.extend([file.display() for file in space.above])
+  Planned(
+    capture:,
+    inputs: if inputs.settled(sources, looked_for, started) {
+      inputs.Inputs(
+        sources:, layouts: space.layouts, folders: space.folders,
+        crates: [package.root for package in capture.packages.values() if ! package.local],
+      )
+    } else {
+      null
+    },
+  )
+}

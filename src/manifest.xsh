@@ -61,6 +61,35 @@ const DEPENDENCY_TABLES = ["dependencies", "build-dependencies", "dev-dependenci
 const EDITIONS = ["2015", "2018", "2021", "2024"]
 const README_FILES = ["README.md", "README.txt", "README"]
 
+## A binary that Cargo finds by its file name.
+export type Found = {name: Str, path: Str}
+
+## What a package's directory says about its targets. `readme` is empty without a readme file.
+export type Layout = {library: Bool, main: Bool, script: Bool, readme: Str, programs: List[Found]}
+
+## Look at the package in `root`. Nothing else about its files matters to a plan.
+export proc layout(root: Path) -> Result[Layout, Error] {
+  let dir = root / "src/bin"
+  let programs: List[Found] = collect {
+    if dir.exists()? {
+      for entry in fs.children(dir, ordered: true)? {
+        continue when entry.name.starts_with(".")
+
+        if entry.kind == "dir" {
+          yield Found(name: entry.name, path: f"src/bin/{entry.name}/main.rs") when (entry.path / "main.rs").exists()?
+        } else if entry.name.ends_with(".rs") {
+          yield Found(name: entry.name.byte_slice(0, entry.name.byte_len() - 3), path: f"src/bin/{entry.name}")
+        }
+      }
+    }
+  }
+  let readmes = [name for name in README_FILES if (root / name).exists()?]
+  Layout(
+    library: (root / "src/lib.rs").exists()?, main: (root / "src/main.rs").exists()?,
+    script: (root / "build.rs").exists()?, readme: if readmes.is_empty() { "" } else { readmes[0] }, programs:,
+  )
+}
+
 pure is_inherited(value: Any) -> Bool {
   match value.require(Map[Any]) {
     Ok(fields) => (fields.get("workspace") ?? false) is true
@@ -175,16 +204,18 @@ pure feature_table(manifest: Map[Any], wanted: List[Requirement]) -> Result[Map[
   features
 }
 
-proc library(manifest: Map[Any], package: Map[Any], root: Path, edition: Str, what: Str) -> Result[List[CrateTarget], Error] {
+pure library(
+  manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str,
+) -> Result[List[CrateTarget], Error] {
   let declared = "lib" in manifest
-  let inferred = (root / "src/lib.rs").exists()? and tables.flag(package, "autolib", true)?
+  let inferred = files.library and tables.flag(package, "autolib", true)?
   if ! declared and ! inferred {
     return Ok([])
   }
   let table = tables.table(manifest, "lib")?
   tables.only(table, TARGET_FIELDS, f"the library of {what}")?
   let path = tables.text(table, "path", missing: "src/lib.rs")?
-  if "path" not in table and ! (root / path).exists()? {
+  if "path" not in table and ! files.library {
     return Err(tables.PlanError.Malformed(f"the library of {what} has no src/lib.rs"))
   }
   let crate_types = if tables.flag(table, "proc-macro", false)? {
@@ -207,32 +238,11 @@ proc library(manifest: Map[Any], package: Map[Any], root: Path, edition: Str, wh
 
 type Program = {name: Str, path: Str, required_features: List[Str]}
 
-proc found_programs(package: Map[Any], root: Path) -> Result[List[Program], Error] {
-  var found: List[Program] = []
-  if (root / "src/main.rs").exists()? {
-    found += [Program(name: tables.text(package, "name")?, path: "src/main.rs", required_features: [])]
-  }
-  let dir = root / "src/bin"
-  if ! dir.exists()? {
-    return Ok(found)
-  }
-  for entry in fs.children(dir)? {
-    continue when entry.name.starts_with(".")
-
-    if entry.kind == "dir" {
-      if (entry.path / "main.rs").exists()? {
-        found += [Program(name: entry.name, path: f"src/bin/{entry.name}/main.rs", required_features: [])]
-      }
-    } else if entry.name.ends_with(".rs") {
-      let name = entry.name.byte_slice(0, entry.name.byte_len() - 3)
-      found += [Program(name:, path: f"src/bin/{entry.name}", required_features: [])]
-    }
-  }
-  found
-}
-
-proc programs(manifest: Map[Any], package: Map[Any], root: Path, edition: Str, what: Str) -> Result[List[CrateTarget], Error] {
-  let found = found_programs(package, root)?
+pure programs(
+  manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str,
+) -> Result[List[CrateTarget], Error] {
+  let main = if files.main { [Found(name: tables.text(package, "name")?, path: "src/main.rs")] } else { [] }
+  let found = [Program(name: item.name, path: item.path, required_features: []) for item in main.extend(files.programs)]
   var chosen: List[Program] = []
   for value in (manifest.get("bin") ?? []).require(List[Any])? {
     let table = value.require(Map[Any])?
@@ -265,8 +275,8 @@ proc programs(manifest: Map[Any], package: Map[Any], root: Path, edition: Str, w
   ]
 }
 
-proc build_script(package: Map[Any], root: Path, edition: Str) -> Result[List[CrateTarget], Error] {
-  let path = match package.get("build") ?? (root / "build.rs").exists()? {
+pure build_script(package: Map[Any], root: Path, files: Layout, edition: Str) -> Result[List[CrateTarget], Error] {
+  let path = match package.get("build") ?? files.script {
     name is Str => name
     present is Bool => if present { "build.rs" } else { "" }
     else => { return Err(tables.unsupported(f"several build scripts in {root.display()}")) }
@@ -285,16 +295,11 @@ proc build_script(package: Map[Any], root: Path, edition: Str) -> Result[List[Cr
   ]
 }
 
-proc readme(package: Map[Any], root: Path) -> Result[Str?, Error] {
+pure readme(package: Map[Any], files: Layout) -> Result[Str?, Error] {
   match package.get("readme") ?? null {
     name is Str => name
     shown is Bool => if shown { "README.md" } else { null }
-    else => {
-      for name in README_FILES {
-        return name when (root / name).exists()?
-      }
-      null
-    }
+    else => if files.readme == "" { null } else { files.readme }
   }
 }
 
@@ -302,8 +307,8 @@ pure optional(package: Map[Any], field: Str) -> Result[Str?, Error] {
   if field in package { package.get(field)?.require(Str)? } else { null }
 }
 
-## Read the manifest of the package in `root`. `source` is its source in the lockfile, empty for a path. The caller fills in the package ID.
-export proc parse(document: Map[Any], root: Path, source: Str, shared: Shared) -> Result[Manifest, Error] {
+## Read the manifest of the package in `root`, whose files are `files`. `source` is its source in the lockfile, empty for a path. The caller fills in the package ID.
+export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, shared: Shared) -> Result[Manifest, Error] {
   let path = root / "Cargo.toml"
   let what = path.display()
   tables.only(document, MANIFEST_FIELDS, what)?
@@ -318,8 +323,8 @@ export proc parse(document: Map[Any], root: Path, source: Str, shared: Shared) -
   let wanted = requirements(document, root, edition, shared, what)?
   let features = feature_table(document, wanted)?
   let targets = [
-    @library(document, package, root, edition, what)?, @programs(document, package, root, edition, what)?,
-    @build_script(package, root, edition)?,
+    @library(document, package, root, files, edition, what)?, @programs(document, package, root, files, edition, what)?,
+    @build_script(package, root, files, edition)?,
   ]
   if targets.is_empty() or targets[0].target.kind == ["custom-build"] {
     return Err(tables.PlanError.Malformed(f"{what} has no library and no binary"))
@@ -345,7 +350,7 @@ export proc parse(document: Map[Any], root: Path, source: Str, shared: Shared) -
       repository: optional(package, "repository")?,
       license: optional(package, "license")?,
       license_file: optional(package, "license-file")?,
-      readme: readme(package, root)?,
+      readme: readme(package, files)?,
       rust_version: optional(package, "rust-version")?,
       links: optional(package, "links")?,
       features:,

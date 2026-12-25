@@ -94,10 +94,39 @@ Accepted for a workspace when:
 
 | Workspace | State |
 | --- | --- |
-| Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. The plan is not kept yet. |
-| Forge, Kache, XSH | Not started. |
+| Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. Point 4 holds: 24 ms against Cargo's 92 ms with nothing to do ([measured](#a-kept-plan)). |
+| Forge, Kache | Not started. |
+| XSH | Not started, but tried early for point 4: see [what the planner lacks](#what-xsh-needs-from-the-planner). |
 
 `fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/features` covers the rules that Crabc does not use.
+
+### A kept plan
+
+`src/freight.xsh` plans and builds in one process, and keeps the finished plan in `TARGET/.freight/plan`. The next build with the same arguments and variables reads it back when none of its inputs has changed; [differences](differences.md#behaviour) lists them. A plan is made whole or read back whole. A file that is damaged, or whose inputs changed while it was made, counts as no plan.
+
+Builds with nothing to do, taking turns, 31 each, on 2026-12-25 on the shared host while it was busy. Freight ran as `xsh src/freight.xsh`, with `XSH_MODULE_PATH` set to the pinned Buildlib:
+
+| Workspace | Cargo ms | Freight, plan kept | Freight, plan made again |
+| --- | ---: | ---: | ---: |
+| Crabc, 26 units | 92 | 24 | 153 |
+| XSH, rewritten as below, 258 units | 150 | 97 | 632 |
+
+Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a captured plan before.
+
+`bootstrap/buildlib-tasks` adds about 600 ms to every start, because it verifies the checksum of the XSH runtime and of Buildlib each time. Started that way, Freight is slower than Cargo when nothing is to do. The bootstrap is Buildlib's, and what starts Freight in daily use has to be settled before a repository moves to it.
+
+### What XSH needs from the planner
+
+The planner stops at each of these in XSH `3e41d8321` and its locked packages:
+
+- the git dependency `fz` of `crates/xshi`, which has no checksum in the lockfile;
+- the key `registry` of a dependency;
+- `[patch.crates-io]`, also where it replaces a dependency of a dependency by a local package;
+- a path dependency with a `[workspace]` table of its own, `crates/xsh-codec`;
+- `[hints]` in the manifest of a locked package, `rustix` and `laputa-rustix`;
+- the old spelling `default_features` in one, `itertools` 0.13.
+
+In a copy without `crates/xshi` and with the others rewritten, the release plan has 258 units from 209 packages. It is the same as the one read from Cargo for the copy without that rewriting.
 
 Phase 1 ends when one real build job of a fleet repository runs on Freight without Cargo and gives the same result. The owner decides on that switch.
 

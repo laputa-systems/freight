@@ -1,4 +1,5 @@
 ##! Cargo's configuration files, merged as Cargo merges them.
+use capture_document
 use capture_source
 use tables
 
@@ -12,6 +13,31 @@ const BUILD_FIELDS = [
 
 # Cargo reads these as configuration too.
 const VARIABLES = rx"^CARGO_(BUILD_(TARGET|RUSTFLAGS|INCREMENTAL|RUSTC)|PROFILE_.*|TARGET_(D[^I].*|[^D].*)|UNSTABLE_.*|PATHS)$"
+
+# These change what rustc says about itself.
+const COMPILER_VARIABLES = ["LD_LIBRARY_PATH", "RUSTC_BOOTSTRAP", "RUST_TARGET_PATH"]
+
+## The variables that a plan depends on. `incremental` is null when CARGO_INCREMENTAL is not set.
+export type Ambient = {cargo_home: Str, incremental: Str?, ci: Bool, compiler: Map[Str]}
+
+## Read the variables that a plan depends on. One that Cargo takes as configuration is an error.
+export proc ambient() -> Result[Ambient, Error] {
+  var compiler: Map[Str] = {}
+  for entry in env.entries()? {
+    let name = entry.name.utf8()?
+    if VARIABLES.matches(name) {
+      return Err(tables.unsupported(f"{name} in the environment; put it in Cargo's configuration"))
+    }
+    if name in COMPILER_VARIABLES {
+      compiler[name] = entry.value.utf8()?
+    }
+  }
+  Ambient(
+    cargo_home: capture_document.cargo_home()?.display(),
+    incremental: if e"CARGO_INCREMENTAL" is Ok(_) { e"CARGO_INCREMENTAL"? } else { null },
+    ci: e"CI" is Ok(_) or e"TF_BUILD" is Ok(_), compiler:,
+  )
+}
 
 pure merged(lower: Any, upper: Any, what: Str) -> Result[Any, Error] {
   if lower.require(Map[Any]) is Ok(_) and upper.require(Map[Any]) is Ok(_) {
@@ -36,12 +62,6 @@ pure merged(lower: Any, upper: Any, what: Str) -> Result[Any, Error] {
 
 ## Read the configuration that applies in `project`. A nearer directory wins over a farther one, and Cargo's home comes last.
 export proc read(project: Path, cargo_home: Path) -> Result[Map[Any], Error] {
-  for entry in env.entries()? {
-    let name = entry.name.utf8()?
-    if VARIABLES.matches(name) {
-      return Err(tables.unsupported(f"{name} in the environment; put it in Cargo's configuration"))
-    }
-  }
   let files = capture_source.config_files(project, cargo_home)
   let above = files[2..]
   let nearest_first = if files[0] in above { above } else { above.extend(files[..2]) }

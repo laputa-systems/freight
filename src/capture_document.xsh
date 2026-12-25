@@ -28,6 +28,11 @@ export type PackageDetails = {
   targets: List[TargetDetails],
 }
 
+## Cargo's own directory, which can hold a configuration file.
+export proc cargo_home() -> Result[Path, Error] {
+  Path(e"CARGO_HOME" ?? f"{e"HOME"?}/.cargo")
+}
+
 type LintFlag = {priority: Int, name: Str, flag: Str}
 
 ## The compiler of a build and what it and Cargo's configuration say about the host and the target. `rejected` holds what the compiler printed about the crate types it cannot produce.
@@ -253,10 +258,10 @@ export proc document(
     }
   }
   let manifests = [Path(package.manifest_path) for package in packages if package.source == null]
-  let cargo_home = Path(e"CARGO_HOME" ?? f"{e"HOME"?}/.cargo")
+  let toolchain = Path(tools.toolchain)
   let deciding = [
-    workspace_root / "Cargo.toml", workspace_root / "Cargo.lock", @manifests,
-    @capture_source.config_files(path.absolute(project)?, cargo_home),
+    toolchain / "bin/rustc", toolchain / "lib", workspace_root / "Cargo.toml", workspace_root / "Cargo.lock", @manifests,
+    @capture_source.config_files(path.absolute(project)?, cargo_home()?),
   ]
   model.Capture(
     version: model.CAPTURE_VERSION,
