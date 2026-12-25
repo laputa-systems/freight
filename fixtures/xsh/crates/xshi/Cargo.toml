@@ -8,7 +8,7 @@ autotests = false
 publish = false
 
 [dependencies]
-fz = { path = "../../third_party/fz" }
+fz = { package = "laputa-fz", version = "=0.1.0", registry = "mycrates" }
 libc = { version = "0.2" }
 rustc-hash = { version = "2.1.3" }
 rustix = { package = "laputa-rustix", version = "1.1.7", registry = "mycrates", features = ["event", "fs", "pipe", "process", "stdio", "system", "termios", "time"] }
@@ -20,8 +20,6 @@ xsh-root = { path = "../xsh-root" }
 [features]
 default = []
 benchmark = []
-# Laputa's guest build still names this feature; it selects nothing.
-laputa-asterinas = []
 
 [dev-dependencies]
 laputa-ptytest = "0.5"
@@ -30,11 +28,6 @@ tempfile = "3"
 # `xsh/default` is the feature set every other test build of `xsh` selects.
 # Without it the harnesses would build the `xsh` library a second time.
 xsh = { path = "../.." }
-
-[[bin]]
-# Not a release product: Laputa's seed still builds this target from source.
-name = "xshi"
-path = "src/main.rs"
 
 [[bench]]
 name = "bench"
