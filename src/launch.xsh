@@ -12,6 +12,8 @@ const SINGLE_COLON_INSTRUCTIONS = [
   "rerun-if-changed", "rerun-if-env-changed",
 ]
 
+const COLOUR = rx"\x1b\[[0-9;]*m"
+
 type Instructions = {
   result: model.ScriptResult,
   rerun_paths: List[Str],
@@ -240,7 +242,9 @@ proc tree(root: Path, target_dir: Path, whole: Bool) [fs, error] -> Result[List[
   found
 }
 
+# rustc is always asked for colours, as Cargo does, and Cargo removes them for a file or a pipe.
 proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
+  let in_colour = unix.isatty(2)
   for line in file.lines()? {
     if ! line.starts_with("{") {
       eprint $line
@@ -248,7 +252,8 @@ proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
     }
     let text = json.decode(line)?.require(Message)?.rendered ?? ""
     if text != "" {
-      eprint f"{text.trim_end()}\n"
+      let shown = if in_colour { text } else { COLOUR.replace(text, with: "") }
+      eprint f"{shown.trim_end()}\n"
     }
   }
 }
