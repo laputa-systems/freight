@@ -48,6 +48,8 @@ test plans_equal_cargo_for_every_way_to_select_features { |ctx|
     ["--release"], ["--workspace"], RELEASE, ["--release", "--features", "extra"], ["-r", "-F", "table"],
     ["--release", "--no-default-features", "--features=extra"], ["--workspace", "--all-features"],
     ["--release", "--all-features", "--target", project.host], ["--release", "--workspace", f"--target={AARCH64}"],
+    ["--release", "-p", "first-tool"], ["--package=first-tool", "-p", "feature-app"],
+    ["--release", "-p", "feature-app", "--all-features"], ["--workspace", "-p", "first-tool"],
   ]
   for arguments in cases {
     let _ = same(project, arguments, arguments.join(" "))?
@@ -260,6 +262,13 @@ test a_build_that_compiles_incrementally_is_refused { |ctx|
   test.ok(! refused.status.ok and "incremental compilation, which " in refused.stderr, refused.stderr)?
 }
 
+test a_package_that_is_no_member_cannot_be_selected { |ctx|
+  let project = builds.fixture(ctx, "features")?
+  let command = builds.plan_command(project, ["--release", "-p", "codec"])?[1..]
+  let refused = run.capture --text sh @command
+  test.ok(! refused.status.ok and "-p codec, which names no member of the workspace" in refused.stderr, refused.stderr)?
+}
+
 test an_offline_plan_names_the_packages_that_are_not_fetched { |ctx|
   let project = builds.fixture(ctx, "features")?
   let command = builds.plan_command(project, RELEASE)?[1..]
@@ -272,9 +281,9 @@ test an_offline_plan_names_the_packages_that_are_not_fetched { |ctx|
 
 test arguments_and_variables_that_change_a_build_are_not_ignored { |ctx|
   let project = builds.fixture(ctx, "plain")?
-  let command = builds.plan_command(project, ["--package", "plain"])?[1..]
+  let command = builds.plan_command(project, ["--bin", "plain"])?[1..]
   let refused = run.capture --text sh @command
-  test.ok("the argument --package" in refused.stderr, refused.stderr)?
+  test.ok("the argument --bin" in refused.stderr, refused.stderr)?
   let plain = builds.plan_command(project, [])?[1..]
   for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_REGISTRIES_PRIVATE_INDEX", "RUSTFLAGS"] {
     let variables: Map[Str] = {}

@@ -129,7 +129,6 @@ There are two ways to finish this: publish `fz` to the fleet's crate registry, o
 
 ### What Forge needs
 
-- **Selecting packages.** Forge builds `-p rustc_codegen_forge -p forge-tool`; the planner takes only the default members or `--workspace`.
 - **The rules of its toolchain's Cargo.** Forge pins nightly-2026-11-13, whose Cargo decides differently when a profile strips debug information ([FRT-6](../TODO.md)).
 - **Compiler flags for one build.** `rustc_codegen_forge` is a shared library for the compiler and needs `-C target-feature=-crt-static`. Forge sets it in `RUSTFLAGS`, which the planner refuses; it only reads flags from Cargo's configuration files.
 
