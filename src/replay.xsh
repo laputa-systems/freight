@@ -18,18 +18,9 @@ pure configured_env(table: Map[model.ConfigEnv], ambient: Map[Bytes]) -> Map[Str
   chosen
 }
 
-## The variables of this process. Compiler flags among them are an error, because the plan does not have them.
+## The variables of this process.
 export proc ambient_env() [env, error] -> Result[Map[Bytes], Error] {
-  var found: Map[Bytes] = {}
-  for entry in env.entries()? {
-    found[entry.name.utf8()?] = entry.value
-  }
-  for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
-    if name in found {
-      fail f"unsupported variable {name}: put the flags in Cargo's configuration"
-    }
-  }
-  found
+  {[entry.name.utf8()?]: entry.value for entry in env.entries()?}
 }
 
 ## Where a build puts its results and how it starts compilers, before the variables of Cargo's configuration are added.

@@ -174,6 +174,10 @@ pure package_of(capture: model.Capture, unit: model.BuildUnit) -> Result[model.P
   }
 }
 
+pure root_flags(capture: model.Capture, index: Int) -> List[Str] {
+  if index in capture.roots { capture.root_flags } else { [] }
+}
+
 pure unit_names(
   capture: model.Capture, settings: Settings, order: List[Int], modes: Map[Str],
 ) -> Result[Map[Names], Error] {
@@ -193,6 +197,7 @@ pure unit_names(
       lto: modes.get(f"{index}") ?? "",
       rustc: capture.rustc_version,
       rustflags: if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags },
+      root_flags: root_flags(capture, index),
       dependencies: dependencies |> sort(),
     })?
     let hash = bytes.from_text(identity).sha256().hex()[0..16]
@@ -518,6 +523,7 @@ pure compile_task(
     if ! package.local {
       yield @["--cap-lints", "allow"]
     }
+    yield @root_flags(capture, index)
     yield @if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags }
     yield "--force-warn=unused_crate_dependencies"
   }

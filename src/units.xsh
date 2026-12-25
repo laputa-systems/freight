@@ -7,9 +7,10 @@ use profiles
 use tables
 use workspace
 
-## What a build is for. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them.
+## What a build is for. `bins` names the only targets to build when it is not empty. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them.
 export type Goal = {
   selected: List[Str],
+  bins: List[Str],
   profile: Str,
   profile_table: Map[Any],
   incremental: Bool?,
@@ -180,12 +181,22 @@ pure available(known: Known, package: workspace.Package) -> Result[List[Str], Er
 }
 
 pure asked_for(known: Known) -> Result[List[Node], Error] {
+  let bins = known.goal.bins
+  var absent = bins
   var found: Map[Node] = {}
   for id in known.goal.selected {
     let package = known.space.packages.get(id)?
     let usable = available(known, package)?
     for item in package.manifest.targets {
+      if ! bins.is_empty() {
+        continue when item.target.kind != ["bin"] or item.target.name not in bins
+
+        absent = [name for name in absent if name != item.target.name]
+      }
       let missing = [name for name in item.required_features if name not in usable]
+      if ! missing.is_empty() and ! bins.is_empty() {
+        return Err(tables.PlanError.Malformed(f"--bin {item.target.name} needs the features {missing.join(", ")}"))
+      }
       continue when item.target.kind == ["custom-build"] or ! missing.is_empty()
 
       let is_macro = item.target.kind == ["proc-macro"]
@@ -193,6 +204,9 @@ pure asked_for(known: Known) -> Result[List[Node], Error] {
       let made = node(known, package, item.target, settings, is_macro, "build", is_macro)?
       found[made.key] = made
     }
+  }
+  if ! absent.is_empty() {
+    return Err(tables.PlanError.Malformed(f"--bin {absent[0]}, which no selected package has"))
   }
   found.values()
 }

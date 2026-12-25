@@ -6,6 +6,8 @@ type Edit = {name: Str, file: Str, old: Str, new: Str}
 
 type Refusal = {edit: Edit, message: Str}
 
+type OneBuild = {name: Str, variables: Map[Str], selection: List[Str], arguments: List[Str]}
+
 const RELEASE = ["--release", "--workspace"]
 const AARCH64 = "aarch64-unknown-linux-musl"
 
@@ -184,6 +186,51 @@ test plans_follow_the_rules_of_the_toolchains_own_cargo { |ctx|
   }
 }
 
+test compiler_flags_of_one_build_reach_the_same_units { |ctx|
+  let separator = "\u{1f}"
+  let cases: List[OneBuild] = [
+    {name: "script", variables: {RUSTFLAGS: "-C  debug-assertions=on "}, selection: ["--workspace"], arguments: []},
+    {name: "macros", variables: {CARGO_ENCODED_RUSTFLAGS: f"--cfg{separator}spaced=\"two words\"", RUSTFLAGS: "--cfg ignored"}, selection: ["--workspace"], arguments: []},
+    {name: "script", variables: {RUSTFLAGS: ""}, selection: ["--workspace"], arguments: []},
+    {name: "members", variables: {RUSTFLAGS: "-C opt-level=1"}, selection: ["-p", "app"], arguments: ["--bin", "second-app", "--", "-C", "opt-level=2"]},
+    {name: "features", variables: {CARGO_UNSTABLE_FEATURE_UNIFICATION: "true", CARGO_RESOLVER_FEATURE_UNIFICATION: "workspace"}, selection: ["-p", "feature-app", "--no-default-features"], arguments: []},
+  ]
+  for {name, variables, selection, arguments} in cases {
+    let project = builds.fixture(ctx, name)?
+    let label = f"{name} with {json.encode(variables)?}"
+    let config = project.root / ".cargo/config.toml"
+    config.parent().mkdir(parents: true)?
+    let settings = if config.exists()? { config.read_text()? } else { "" }
+    config.write(settings + f"\n[target.{project.host}]\nrustflags = [\"--cfg\", \"configured\"]\n")
+    let plain = same(project, ["--release", @selection], f"{name} without")?
+    env (variables) {
+      let planned = same(project, ["--release", @selection, @arguments], label)?
+      test.ok(json.encode(planned)? != json.encode(plain)?, f"{label}: another plan")?
+      let theirs = builds.cargo(project, arguments, selection:)?
+      let ours = builds.workspace(project, ["--release", @selection, @arguments])?
+      test.eq([theirs.exit_code, ours.exit_code], [0, 0], label)?
+      builds.same_runs(project, theirs, ours, label)?
+    }?
+  }
+}
+
+test flags_for_one_target_need_one_target { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  let refusals = [
+    {arguments: ["-p", "app", "--", "-C", "opt-level=2"], message: "compiler flags after '--' for 2 targets"},
+    {arguments: ["-p", "greeting", "--bin", "app"], message: "--bin app, which no selected package has"},
+  ]
+  for {arguments, message} in refusals {
+    let command = builds.plan_command(project, arguments)?[1..]
+    let refused = run.capture --text sh @command
+    test.ok(! refused.status.ok and message in refused.stderr, refused.stderr)?
+  }
+  let features = builds.fixture(ctx, "features")?
+  let command = builds.plan_command(features, ["-p", "feature-app", "--bin", "needs-extra"])?[1..]
+  let refused = run.capture --text sh @command
+  test.ok("--bin needs-extra needs the features extra" in refused.stderr, refused.stderr)?
+}
+
 test a_planned_build_runs_what_cargo_runs { |ctx|
   for name in ["macros", "features", "sources"] {
     let project = builds.fixture(ctx, name)?
@@ -300,11 +347,11 @@ test an_offline_plan_names_the_packages_that_are_not_fetched { |ctx|
 
 test arguments_and_variables_that_change_a_build_are_not_ignored { |ctx|
   let project = builds.fixture(ctx, "plain")?
-  let command = builds.plan_command(project, ["--bin", "plain"])?[1..]
+  let command = builds.plan_command(project, ["--example", "plain"])?[1..]
   let refused = run.capture --text sh @command
-  test.ok("the argument --bin" in refused.stderr, refused.stderr)?
+  test.ok("the argument --example" in refused.stderr, refused.stderr)?
   let plain = builds.plan_command(project, [])?[1..]
-  for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_REGISTRIES_PRIVATE_INDEX", "RUSTFLAGS"] {
+  for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_REGISTRIES_PRIVATE_INDEX", "CARGO_RESOLVER_FEATURE_UNIFICATION"] {
     let variables: Map[Str] = {}
     let answer = env (variables.set(name, "x")) {
       run.capture --text sh @plain

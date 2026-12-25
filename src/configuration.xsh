@@ -14,18 +14,41 @@ const BUILD_FIELDS = [
 # Cargo reads these as configuration too.
 const VARIABLES = rx"^CARGO_(BUILD_(TARGET|RUSTFLAGS|INCREMENTAL|RUSTC)|PROFILE_.*|REGISTRIES_.*_INDEX|TARGET_(D[^I].*|[^D].*)|UNSTABLE_.*|PATHS)$"
 
+# Cargo ignores the choice without the switch.
+const UNIFICATION_SWITCH = "CARGO_UNSTABLE_FEATURE_UNIFICATION"
+const UNIFICATION = "CARGO_RESOLVER_FEATURE_UNIFICATION"
+
 # These change what rustc says about itself.
 const COMPILER_VARIABLES = ["LD_LIBRARY_PATH", "RUSTC_BOOTSTRAP", "RUST_TARGET_PATH"]
 
-## The variables that a plan depends on. `incremental` is null when CARGO_INCREMENTAL is not set.
-export type Ambient = {cargo_home: Str, incremental: Str?, ci: Bool, compiler: Map[Str]}
+## The variables that a plan depends on. `incremental` is null when CARGO_INCREMENTAL is not set, and `rustflags` when the environment gives no compiler flags. With `unified`, the features that any member turns on count, not only those of the packages that are built.
+export type Ambient = {
+  cargo_home: Str, incremental: Str?, ci: Bool, compiler: Map[Str], rustflags: List[Str]?, unified: Bool,
+}
+
+proc unified() -> Result[Bool, Error] {
+  let switch = e"CARGO_UNSTABLE_FEATURE_UNIFICATION" ?? ""
+  let choice = e"CARGO_RESOLVER_FEATURE_UNIFICATION" ?? ""
+  if switch == "" and choice == "" {
+    return false
+  }
+  if switch != "true" {
+    return Err(tables.unsupported(f"{UNIFICATION} without {UNIFICATION_SWITCH}=true in the environment"))
+  }
+  match choice {
+    "" => Ok(false)
+    "selected" => Ok(false)
+    "workspace" => Ok(true)
+    else => Err(tables.unsupported(f"{UNIFICATION}={choice} in the environment"))
+  }
+}
 
 ## Read the variables that a plan depends on. One that Cargo takes as configuration is an error.
 export proc ambient() -> Result[Ambient, Error] {
   var compiler: Map[Str] = {}
   for entry in env.entries()? {
     let name = entry.name.utf8()?
-    if VARIABLES.matches(name) {
+    if name != UNIFICATION_SWITCH and VARIABLES.matches(name) {
       return Err(tables.unsupported(f"{name} in the environment; put it in Cargo's configuration"))
     }
     if name in COMPILER_VARIABLES {
@@ -35,7 +58,8 @@ export proc ambient() -> Result[Ambient, Error] {
   Ambient(
     cargo_home: capture_document.cargo_home()?.display(),
     incremental: if e"CARGO_INCREMENTAL" is Ok(_) { e"CARGO_INCREMENTAL"? } else { null },
-    ci: e"CI" is Ok(_) or e"TF_BUILD" is Ok(_), compiler:,
+    ci: e"CI" is Ok(_) or e"TF_BUILD" is Ok(_), compiler:, rustflags: capture_document.environment_rustflags()?,
+    unified: unified()?,
   )
 }
 
@@ -91,5 +115,8 @@ export proc read(project: Path, cargo_home: Path) -> Result[Map[Any], Error] {
   let result = config.require(Map[Any])?
   tables.only(result, FIELDS, "Cargo's configuration")?
   tables.only(tables.table(result, "build")?, BUILD_FIELDS, "build of Cargo's configuration")?
+  if "feature-unification" in tables.table(result, "resolver")? {
+    return Err(tables.unsupported(f"'feature-unification' in resolver of Cargo's configuration; set {UNIFICATION}"))
+  }
   result
 }

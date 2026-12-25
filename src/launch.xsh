@@ -294,7 +294,8 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
   Path(spec.out_dir).mkdir(parents: true)?
   run_dir.mkdir(parents: true)?
 
-  var environment = child_env()?
+  # Cargo hands a script the flags as CARGO_ENCODED_RUSTFLAGS only.
+  var environment = child_env()?.remove("RUSTFLAGS")
   environment["NUM_JOBS"] = bytes.from_text(e"FREIGHT_JOBS"?)
   let dirs = plugin_dirs(spec.plugins, spec.target_dir)?
   let base = joined_library_path([spec.library_path])
