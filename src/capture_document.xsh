@@ -93,11 +93,12 @@ pure lint_flags(lints: Map[Any]) -> Result[List[Str], Error] {
 }
 
 proc package_lints(manifest: Path, workspace_root: Path) -> Result[List[Str], Error] {
-  let lints = (toml.read(manifest)?.require(Map[Any])?.get("lints") ?? {}).require(Map[Any])?
+  let own = toml.read(manifest)?.require(Map[Any])?
+  let lints = (own.get("lints") ?? {}).require(Map[Any])?
   if ! ("workspace" in lints) {
     return lint_flags(lints)
   }
-  let root = toml.read(workspace_root / "Cargo.toml")?.require(Map[Any])?
+  let root = if "workspace" in own { own } else { toml.read(workspace_root / "Cargo.toml")?.require(Map[Any])? }
   let shared = (root.get("workspace") ?? {}).require(Map[Any])?.get("lints") ?? {}
   lint_flags(shared.require(Map[Any])?)
 }

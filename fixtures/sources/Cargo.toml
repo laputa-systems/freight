@@ -1,0 +1,17 @@
+[workspace]
+members = ["app"]
+exclude = ["apart", "forks"]
+resolver = "2"
+
+[workspace.dependencies]
+common = { version = "1", registry = "private", default_features = false }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[patch.crates-io]
+inner = { path = "forks/inner" }
+other-name = { package = "swapped", version = "=1.0.1", registry = "private" }
+
+[profile.dev]
+incremental = false

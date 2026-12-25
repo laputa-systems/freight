@@ -72,6 +72,13 @@ export proc vendored(project: Project, text: Str) -> Result[Str, Error] {
   regex.compile(cache(project).display() + "/[0-9a-f]{64}/")?.replace(text, with: f"{project.root}/vendor/")
 }
 
+## The command that reads the plan of a build from Cargo.
+export proc capture_command(project: Project, arguments: List[Str]) -> Result[List[Str], Error] {
+  script("capture.xsh", [
+    project.toolchain.display(), project.root.display(), (project.base / "capture.json").display(), "--", @arguments,
+  ])?
+}
+
 ## The command that plans a build of the project without Cargo and without a network.
 export proc plan_command(project: Project, arguments: List[Str]) -> Result[List[Str], Error] {
   script("plan.xsh", [

@@ -709,6 +709,11 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
   if capture.version != model.CAPTURE_VERSION {
     return Err(GraphError.Unsupported(f"capture version {capture.version}"))
   }
+  for unit in capture.units {
+    if unit.profile.incremental {
+      return Err(GraphError.Unsupported(f"incremental compilation, which {unit.package} asks for"))
+    }
+  }
   check_paths(capture, settings)?
   let order = build_order(capture.units)?
   let modes = lto_modes(capture.units, capture.roots)

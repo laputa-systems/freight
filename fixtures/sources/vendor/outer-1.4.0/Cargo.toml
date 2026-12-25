@@ -1,0 +1,23 @@
+[package]
+name = "outer"
+version = "1.4.0"
+edition = "2021"
+
+[features]
+default = ["missing"]
+missing = []
+
+[hints]
+min-opt-level = 3
+mostly-unused = true
+
+[dependencies.common]
+version = "1"
+registry-index = "sparse+https://crates.17166969.xyz/current/registry/"
+default_features = false
+
+[dependencies.inner]
+version = "1"
+
+[dependencies.swapped]
+version = "1"

@@ -1,0 +1,63 @@
+[package]
+name = "xsht"
+version = "0.0.1"
+edition = "2024"
+publish = false
+# Keep api, cli, desugar, and lint in one integration binary instead of one per file.
+autotests = false
+
+[features]
+default = ["allocator-bun", "native-tests"]
+allocator-bun = ["xsh/allocator-bun"]
+# `xsh/default` is the feature set every other build of `xsh` in this workspace
+# selects (`-p xsh`, the CI test builds). Cargo hashes the exact feature list
+# into each build unit, so listing the same features without `default` made the
+# `xsh` library, and `xsht` above it, compile a second time. These features
+# already name everything `default` enables: the enabled code is unchanged.
+native-tests = ["xsh/default", "xsh/native-tests", "xsh/ssh", "xsh-registry/native-tests"]
+
+[dependencies]
+deser = { package = "laputa-deser", version = "=0.10.3", registry = "mycrates", features = ["derive"] }
+deser-json = { package = "laputa-deser-json", version = "=0.10.3", registry = "mycrates" }
+crossbeam-channel = "0.5"
+ignore = { package = "laputa-ignore", version = "=0.4.33", registry = "mycrates" }
+libc = "0.2"
+rustc-hash = "2.1.3"
+rustix = { package = "laputa-rustix", version = "1.1.7", registry = "mycrates", features = ["event", "fs", "process", "stdio"] }
+tempfile = "3"
+xsh = { path = "../..", default-features = false, features = ["net", "tools"] }
+xsh-registry = { path = "../xsh-registry" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+syscalls = { version = "0.8.1", default-features = false, features = ["aarch64", "x86_64"] }
+
+[dev-dependencies]
+sha2 = "0.11"
+
+[[test]]
+# The individual suites are included as modules by this single test binary.
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+# Needs both the debug and the release `xsh` binary, so it is its own target.
+name = "profile_parity"
+path = "tests/profile_parity.rs"
+
+[lints.clippy]
+nursery = { level = "allow", priority = -2 }
+pedantic = { level = "allow", priority = -2 }
+complexity = { level = "deny", priority = -2 }
+correctness = { level = "deny", priority = -2 }
+perf = { level = "deny", priority = -2 }
+restriction = { level = "allow", priority = -2 }
+suspicious = { level = "deny", priority = -2 }
+cargo = { level = "deny", priority = -1 }
+style = { level = "deny", priority = -1 }
+blanket_clippy_restriction_lints = { level = "allow", priority = 0 }
+wildcard_imports = { level = "deny", priority = 0 }
+disallowed_types = { level = "deny", priority = 1 }
+single_call_fn = { level = "allow", priority = 1 }
+multiple_crate_versions = { level = "allow", priority = 1 }
+too_many_arguments = { level = "allow", priority = 1 }
+result_large_err = { level = "allow", priority = 1 }

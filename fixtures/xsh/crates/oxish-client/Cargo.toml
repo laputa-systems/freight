@@ -1,0 +1,20 @@
+[package]
+name = "oxish-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+data-encoding = "2.10"
+graviola = { package = "laputa-graviola", path = "vendor/graviola" }
+oxish-graviola = { path = "vendor/oxish-graviola" }
+oxish-proto = { path = "vendor/oxish-proto" }
+rustix = { version = "1.1.4", features = ["event", "fs", "net", "pipe", "process", "time"] }
+zeroize = "1"
+
+[dev-dependencies]
+sha2 = "0.11"
+tempfile = "3"

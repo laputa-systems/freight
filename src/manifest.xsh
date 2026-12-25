@@ -6,13 +6,14 @@ use tables
 ## Which kind of table a dependency comes from.
 export enum Kind { Normal, Build, Dev }
 
-## A dependency as one table of a manifest declares it. `name` is its name in that table, and `path` is a directory or empty.
+## A dependency as one table of a manifest declares it. `name` is its name in that table. `path` is a directory, or empty for a package that comes from `source`, written as a lockfile writes it.
 export type Requirement = {
   name: Str,
   package: Str,
   renamed: Bool,
   version: Str,
   path: Str,
+  source: Str,
   kind: Kind,
   platform: Str,
   optional: Bool,
@@ -37,12 +38,16 @@ export type Manifest = {
   details: capture_document.PackageDetails,
 }
 
-## The root manifest's shared tables. `root` is its directory.
-export type Shared = {root: Path, workspace: Map[Any]}
+## What a manifest refers to outside itself: the workspace table in `root`, and the index of each registry that Cargo's configuration names.
+export type Shared = {root: Path, workspace: Map[Any], registries: Map[Str]}
+
+## The source of a package from crates.io, as a lockfile writes it.
+export const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 
 const MANIFEST_FIELDS = [
   "package", "lib", "bin", "example", "test", "bench", "features", "dependencies", "build-dependencies",
   "dev-dependencies", "target", "lints", "workspace", "profile", "badges",
+  "hints", "patch",
 ]
 const PACKAGE_FIELDS = [
   "name", "version", "edition", "rust-version", "authors", "description", "documentation", "readme", "homepage",
@@ -55,8 +60,13 @@ const TARGET_FIELDS = [
   "doc-scrape-examples",
 ]
 const DEPENDENCY_FIELDS = [
-  "version", "path", "features", "default-features", "optional", "package", "workspace",
+  "version", "path", "features", "default-features", "default_features", "optional", "package", "workspace", "registry",
+  "registry-index",
 ]
+const PATCH_FIELDS = ["version", "path", "package", "registry", "registry-index"]
+
+# Cargo ignores both without an unstable option that the planner refuses.
+const HINT_FIELDS = ["min-opt-level", "mostly-unused"]
 const DEPENDENCY_TABLES = ["dependencies", "build-dependencies", "dev-dependencies"]
 const EDITIONS = ["2015", "2018", "2021", "2024"]
 const README_FILES = ["README.md", "README.txt", "README"]
@@ -126,12 +136,57 @@ pure detailed(value: Any) -> Result[Map[Any], Error] {
   }
 }
 
+# `default_features` is what `default-features` was called before the 2024 edition.
+pure respelled(table: Map[Any], refused: Bool, what: Str) -> Result[Map[Any], Error] {
+  if "default_features" not in table {
+    return Ok(table)
+  }
+  if refused {
+    return Err(tables.PlanError.Malformed(f"{what} has 'default_features', which the 2024 edition spells 'default-features'"))
+  }
+  if "default-features" in table { table } else { table.set("default-features", table.get("default_features")?) }
+}
+
+pure index_source(index: Str) -> Result[Str, Error] {
+  if f"registry+{index}" == CRATES_IO {
+    return Ok(CRATES_IO)
+  }
+  if ! index.starts_with("sparse+") {
+    return Err(tables.unsupported(f"the registry {index}, which has no sparse index"))
+  }
+  if ! index.ends_with("/") {
+    return Err(tables.PlanError.Malformed(f"the registry {index} does not end with a slash"))
+  }
+  index
+}
+
+# Where Cargo looks for a dependency without a path.
+pure source_of(table: Map[Any], shared: Shared, what: Str) -> Result[Str, Error] {
+  let name = tables.text(table, "registry")?
+  let index = tables.text(table, "registry-index")?
+  if name != "" and index != "" {
+    return Err(tables.PlanError.Malformed(f"{what} has both 'registry' and 'registry-index'"))
+  }
+  if index != "" {
+    return index_source(index)
+  }
+  if name in ["", "crates-io"] {
+    return Ok(CRATES_IO)
+  }
+  if name not in shared.registries {
+    return Err(tables.PlanError.Malformed(f"{what} names the registry {name}, which Cargo's configuration does not have"))
+  }
+  index_source(shared.registries.get(name)?)
+}
+
 pure requirement(
   name: Str, declared: Any, kind: Kind, platform: Str, root: Path, edition: Str, shared: Shared, what: Str,
 ) -> Result[Requirement, Error] {
-  let own = detailed(declared)?
-  tables.only(own, DEPENDENCY_FIELDS, f"the dependency {name} of {what}")?
-  let inherits = tables.flag(own, "workspace", false)?
+  let label = f"the dependency {name} of {what}"
+  let written = detailed(declared)?
+  tables.only(written, DEPENDENCY_FIELDS, label)?
+  let inherits = tables.flag(written, "workspace", false)?
+  let own = respelled(written, edition == "2024" and ! inherits, label)?
   var table = own
   var base = root
   if inherits {
@@ -139,8 +194,9 @@ pure requirement(
     if name not in offered {
       return Err(tables.PlanError.Malformed(f"{what} inherits the dependency {name}, which the workspace does not set"))
     }
-    let common = detailed(offered.get(name)?)?
-    tables.only(common, DEPENDENCY_FIELDS, f"the workspace dependency {name}")?
+    let given = detailed(offered.get(name)?)?
+    tables.only(given, DEPENDENCY_FIELDS, f"the workspace dependency {name}")?
+    let common = respelled(given, edition == "2024", f"the workspace dependency {name}")?
     base = shared.root
     table = common.set("features", tables.words(common, "features")?.extend(tables.words(own, "features")?))
     table["optional"] = own.get("optional") ?? false
@@ -150,18 +206,33 @@ pure requirement(
     }
   }
   let path = tables.text(table, "path")?
+  if path == "" and "version" not in table {
+    return Err(tables.PlanError.Malformed(f"{label} has no version and no path"))
+  }
+  let source = source_of(table, shared, label)?
   Requirement(
     name:,
     package: tables.text(table, "package", missing: name)?,
     renamed: "package" in table,
     version: tables.text(table, "version")?,
     path: if path == "" { "" } else { (base / path).normalize().display() },
+    source: if path == "" { source } else { "" },
     kind:,
     platform:,
     optional: tables.flag(table, "optional", false)?,
     default_features: tables.flag(table, "default-features", true)?,
     features: tables.words(table, "features")?,
   )
+}
+
+## Read an entry of the root manifest's `[patch.crates-io]`.
+export pure replacement(name: Str, declared: Any, shared: Shared) -> Result[Requirement, Error] {
+  tables.only(detailed(declared)?, PATCH_FIELDS, f"the patch {name}")?
+  let found = requirement(name, declared, Normal, "", shared.root, "2024", shared, "[patch.crates-io]")?
+  if found.source == CRATES_IO {
+    return Err(tables.PlanError.Malformed(f"the patch {name} points to crates.io, which it replaces"))
+  }
+  found
 }
 
 pure requirements(
@@ -244,6 +315,7 @@ pure programs(
   let main = if files.main { [Found(name: tables.text(package, "name")?, path: "src/main.rs")] } else { [] }
   let found = [Program(name: item.name, path: item.path, required_features: []) for item in main.extend(files.programs)]
   var chosen: List[Program] = []
+  var complete = ! tables.flag(package, "autobins", true)?
   for value in (manifest.get("bin") ?? []).require(List[Any])? {
     let table = value.require(Map[Any])?
     tables.only(table, TARGET_FIELDS, f"a binary of {what}")?
@@ -255,6 +327,7 @@ pure programs(
         return Err(tables.PlanError.Malformed(f"the binary {name} of {what} needs a path"))
       }
       path = candidates[0]
+      complete = false
     }
     chosen += [Program(name:, path:, required_features: tables.words(table, "required-features")?)]
   }
@@ -263,6 +336,8 @@ pure programs(
     let paths = [item.path for item in chosen]
     chosen = chosen.extend([item for item in found if item.name not in names and item.path not in paths])
   }
+  # Cargo sorts binaries by name unless the manifest says everything about them.
+  let ordered = if complete { chosen } else { chosen |> sort-by .name }
   [
     CrateTarget(
       target: model.Target(
@@ -271,7 +346,7 @@ pure programs(
       ),
       required_features: item.required_features,
     )
-    for item in chosen |> sort-by .name
+    for item in ordered
   ]
 }
 
@@ -312,6 +387,7 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
   let path = root / "Cargo.toml"
   let what = path.display()
   tables.only(document, MANIFEST_FIELDS, what)?
+  tables.only(tables.table(document, "hints")?, HINT_FIELDS, f"the hints of {what}")?
   let package = inherited(tables.table(document, "package")?, shared, what)?
   tables.only(package, PACKAGE_FIELDS, f"the package table of {what}")?
   let name = tables.text(package, "name")?

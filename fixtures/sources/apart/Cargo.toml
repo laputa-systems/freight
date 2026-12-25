@@ -1,0 +1,27 @@
+[package]
+name = "apart"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+common.workspace = true
+
+[workspace]
+
+[workspace.package]
+version = "3.1.4"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+common = { version = "1.0", registry = "private", default-features = false, features = ["loud"] }
+
+[workspace.lints.rust]
+dead_code = "forbid"
+
+[profile.release]
+opt-level = 0
