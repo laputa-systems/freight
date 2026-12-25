@@ -1,5 +1,5 @@
 Prefix: FRT
-Next: 7
+Next: 8
 
 ### FRT-4 · P3 · Print compiler messages without colour codes to a file
 
@@ -18,3 +18,12 @@ Next: 7
 - **Recommendation:** Read Cargo's commit from the toolchain, support the commits that the tests compare with, and make any other an error that names it.
 - **Fix with:** none
 - **Effort:** M
+
+### FRT-7 · P3 · Do not compile members again after `--workspace`
+
+- **Area:** rebuilds
+- **Where:** the environment of a unit in `src/graph.xsh`
+- **Problem:** `CARGO_PRIMARY_PACKAGE` is set for the packages that the arguments select and is part of what a task is compared by. A build with `--workspace` and then one without compiles every member that only the first selects again, and all that depends on it. Cargo sets the variable but does not compile again when only it changes. In XSH this compiled 13 units again.
+- **Recommendation:** Leave the variable out of the comparison, and keep passing it.
+- **Fix with:** none
+- **Effort:** S

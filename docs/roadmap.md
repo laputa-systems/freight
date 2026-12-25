@@ -95,10 +95,13 @@ Accepted for a workspace when:
 | Workspace | State |
 | --- | --- |
 | Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. Point 4 holds: 24 ms against Cargo's 92 ms with nothing to do ([measured](#a-kept-plan)). |
-| Forge, Kache | Not started. |
-| XSH | Not started, but tried early for point 4: see [what the planner lacks](#what-xsh-needs-from-the-planner). |
+| Forge | The plan equals Cargo's with nightly-2026-11-09 and `crt-static` off, 82 units, release and dev. Building it as Forge does [needs three more things](#what-forge-needs). |
+| Kache | Point 1 holds for release and dev, with and without `--workspace`, and after the three edits. Point 2 needed nothing new. Built through Freight without Cargo; its own tests were not run on that build. Point 4 holds: 47 ms against 104 ms. |
+| XSH | At `36d6927d6`, points 1 to 3 hold for everything except the git dependency `fz`: see [the git source](#the-git-source-of-xsh). A cold release build ran without Cargo. 18601 of XSH's native tests passed on Freight's build and 9 failed, which fail with the same messages on Cargo's. Point 4 holds: 111 ms against 165 ms. A dev build is refused, as said below. |
 
-`fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/features` covers the rules that Crabc does not use.
+`fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/xsh` holds XSH's in the same way, with `fz` as a path dependency. `fixtures/features` covers the rules that Crabc does not use, and `fixtures/sources` every kind of place a package can come from.
+
+A dev plan of XSH equals Cargo's but cannot be built: its own packages compile incrementally there, which Freight refuses.
 
 ### A kept plan
 
@@ -109,24 +112,26 @@ Builds with nothing to do, taking turns, 31 each, on 2026-12-25 on the shared ho
 | Workspace | Cargo ms | Freight, plan kept | Freight, plan made again |
 | --- | ---: | ---: | ---: |
 | Crabc, 26 units | 92 | 24 | 153 |
-| XSH, rewritten as below, 258 units | 150 | 97 | 632 |
+| Kache, 114 units | 104 | 47 | 377 |
+| XSH, [with `fz` as a path dependency](#the-git-source-of-xsh), 259 units | 165 | 111 | 748 |
 
 Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a captured plan before.
 
-`bootstrap/buildlib-tasks` adds about 600 ms to every start, because it verifies the checksum of the XSH runtime and of Buildlib each time. Started that way, Freight is slower than Cargo when nothing is to do. The bootstrap is Buildlib's, and what starts Freight in daily use has to be settled before a repository moves to it.
+`bootstrap/buildlib-tasks` adds about 650 ms to every start, because it verifies the checksums of the XSH runtime and of Buildlib each time and reads the runtime four times for that. Started that way, Freight is slower than Cargo when nothing is to do. Buildlib's next release reads the runtime once, which was measured there at 107 ms for the whole start. That is still too much for point 4 through the launcher. What starts Freight in daily use has to be settled before a repository moves to it.
 
-### What XSH needs from the planner
+### The git source of XSH
 
-The planner stops at each of these in XSH `3e41d8321` and its locked packages:
+`Cargo.lock` pins `fz` to a full commit and has no checksum for it. The planner stops there with an error that names the package and its source, so XSH as it is cannot be planned yet.
 
-- the git dependency `fz` of `crates/xshi`, which has no checksum in the lockfile;
-- the key `registry` of a dependency;
-- `[patch.crates-io]`, also where it replaces a dependency of a dependency by a local package;
-- a path dependency with a `[workspace]` table of its own, `crates/xsh-codec`;
-- `[hints]` in the manifest of a locked package, `rustix` and `laputa-rustix`;
-- the old spelling `default_features` in one, `itertools` 0.13.
+The tests and the measured builds use a copy in which `fz`, at the same commit, is the path dependency `third_party/fz`. Freight's release plan of the copy was compared with Cargo's plan of the unchanged workspace. All 259 units are the same, apart from the name and directory of `fz` and its mark as a local package, which decides whether a change in its files is looked for.
 
-In a copy without `crates/xshi` and with the others rewritten, the release plan has 258 units from 209 packages. It is the same as the one read from Cargo for the copy without that rewriting.
+There are two ways to finish this: publish `fz` to the fleet's crate registry, or fetch a git source by its commit. The owner decides.
+
+### What Forge needs
+
+- **Selecting packages.** Forge builds `-p rustc_codegen_forge -p forge-tool`; the planner takes only the default members or `--workspace`.
+- **The rules of its toolchain's Cargo.** Forge pins nightly-2026-11-13, whose Cargo decides differently when a profile strips debug information ([FRT-6](../TODO.md)).
+- **Compiler flags for one build.** `rustc_codegen_forge` is a shared library for the compiler and needs `-C target-feature=-crt-static`. Forge sets it in `RUSTFLAGS`, which the planner refuses; it only reads flags from Cargo's configuration files.
 
 Phase 1 ends when one real build job of a fleet repository runs on Freight without Cargo and gives the same result. The owner decides on that switch.
 
