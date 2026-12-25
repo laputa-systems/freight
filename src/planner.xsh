@@ -13,7 +13,7 @@ use units
 use workspace
 
 ## The arguments of `cargo build` that a plan depends on.
-export type Options = {release: Bool, all_members: Bool, target: Str, features: features.Request}
+export type Options = {release: Bool, all_members: Bool, packages: List[Str], target: Str, features: features.Request}
 
 ## What to plan: the build of the workspace in `root` with a toolchain. `crates` is where the locked crates are unpacked.
 export type Request = {toolchain: Str, root: Str, crates: Str, options: Options, ambient: configuration.Ambient}
@@ -30,6 +30,7 @@ export pure arguments(words: List[Str]) -> Result[Arguments, Error] {
   var all_members = false
   var offline = false
   var target = ""
+  var packages: List[Str] = []
   var names: List[Str] = []
   var all = false
   var default = true
@@ -46,7 +47,7 @@ export pure arguments(words: List[Str]) -> Result[Arguments, Error] {
       "--all-features" => { all = true }
       "--no-default-features" => { default = false }
       else => {
-        if word not in ["--target", "--features", "-F"] {
+        if word not in ["--target", "--features", "-F", "--package", "-p"] {
           return Err(tables.unsupported(f"the argument {word}"))
         }
         var value = ""
@@ -59,7 +60,9 @@ export pure arguments(words: List[Str]) -> Result[Arguments, Error] {
         if value == "" {
           return Err(tables.PlanError.Malformed(f"{word} needs a value"))
         }
-        if word != "--target" {
+        if word in ["--package", "-p"] {
+          packages += [value]
+        } else if word != "--target" {
           names += value.replace(",", with: " ").words()
         } else if target != "" {
           return Err(tables.unsupported("more than one --target"))
@@ -70,8 +73,21 @@ export pure arguments(words: List[Str]) -> Result[Arguments, Error] {
     }
   }
   Arguments(
-    options: Options(release:, all_members:, target:, features: features.Request(names:, all:, default:)), offline:,
+    options: Options(release:, all_members:, packages:, target:, features: features.Request(names:, all:, default:)), offline:,
   )
+}
+
+# The members that Cargo builds with these options.
+pure selection(space: workspace.Workspace, options: Options) -> Result[List[Str], Error] {
+  return Ok(space.members) when options.all_members
+  return Ok(space.defaults) when options.packages.is_empty()
+  let named = [{id: id, name: space.packages.get(id)?.manifest.name} for id in space.members]
+  for name in options.packages {
+    if name not in [member.name for member in named] {
+      return Err(tables.unsupported(f"-p {name}, which names no member of the workspace"))
+    }
+  }
+  Ok([member.id for member in named if member.name in options.packages])
 }
 
 pure incremental(config: Map[Any], ambient: configuration.Ambient) -> Result[Bool?, Error] {
@@ -123,7 +139,7 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let unpacked = crates.unpacked(lockfile.external(locked), Path(request.crates), offline:)?
   let registries = configuration.registries(config)?
   let space = workspace.read(root, locked, unpacked, registries, {host: tools.host, target: tools.target, cfgs: tools.cfgs})?
-  let selected = if options.all_members { space.members } else { space.defaults }
+  let selected = selection(space, options)?
   let profile = if options.release { "release" } else { "dev" }
   let found = units.plan(
     space, features.resolve(space, selected, options.features)?,
