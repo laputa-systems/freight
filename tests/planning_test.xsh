@@ -160,6 +160,30 @@ test plans_follow_edits_to_xsh { |ctx|
   }
 }
 
+pure strips(capture: capture_model.Capture) -> List[Str] {
+  [f"{unit.target.name} {unit.profile.debuginfo} {unit.profile.strip}" for unit in capture.units if unit.mode == "build"]
+}
+
+test plans_follow_the_rules_of_the_toolchains_own_cargo { |ctx|
+  let other = Path(env.get("FREIGHT_OTHER_TOOLCHAIN")?)
+  let cases = [
+    {name: "macros", profile: "[profile.release.build-override]\ndebug = true\n", differs: true},
+    {name: "macros", profile: "[profile.release.package.shared]\ndebug = 1\n", differs: false},
+    {name: "features", profile: "[profile.release.package.codec]\ndebug = true\n", differs: true},
+  ]
+  for {name, profile, differs} in cases {
+    let project = builds.fixture(ctx, name)?
+    let manifest = project.root / "Cargo.toml"
+    manifest.write(manifest.read_text()? + "\n" + profile)
+    for arguments in [RELEASE, [@RELEASE, "--target", project.host], ["--workspace"]] {
+      let label = f"{name}, {profile.lines()[0]}, {arguments.join(" ")}"
+      let older = same(project, arguments, label)?
+      let newer = same({...project, toolchain: other}, arguments, f"{label}, the other Cargo")?
+      test.eq(strips(older) != strips(newer), differs, label)? when arguments == RELEASE
+    }
+  }
+}
+
 test a_planned_build_runs_what_cargo_runs { |ctx|
   for name in ["macros", "features", "sources"] {
     let project = builds.fixture(ctx, name)?

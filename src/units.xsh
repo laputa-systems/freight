@@ -1,6 +1,7 @@
 ##! The compiler and build-script runs of a build, and their order in Cargo's unit graph.
 use capture_model as model
 use features
+use followed_cargo
 use manifest
 use profiles
 use tables
@@ -14,6 +15,7 @@ export type Goal = {
   incremental: Bool?,
   target: Str,
   explicit_target: Bool,
+  keeps_debuginfo: followed_cargo.KeepsDebuginfo,
 }
 
 ## The units of a build and the indexes of those it was asked for.
@@ -41,7 +43,8 @@ type Visit = {node: Node, purpose: Purpose, leaving: Bool}
 
 type Place = {to: Int, extern_name: Str}
 
-type Final = {order: Str, node: Node, links: List[Place]}
+# `linked_debuginfo` is set when the unit or something that is linked into it has debug information.
+type Final = {order: Str, node: Node, links: List[Place], linked_debuginfo: Bool}
 
 const TYPE_ORDER = ["bin", "lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"]
 const LINKABLE = ["lib", "rlib", "dylib", "proc-macro"]
@@ -263,11 +266,28 @@ pure has_debuginfo(node: Node) -> Bool {
   node.settings.profile.debuginfo != "none"
 }
 
+pure stripped(profile: model.Profile) -> model.Profile {
+  if profile.debuginfo == "none" { {...profile, strip: "debuginfo"} } else { profile }
+}
+
+pure links_debuginfo(below: List[Final]) -> Bool {
+  true in [item.linked_debuginfo and ! runs_on_host(item.node.target) for item in below]
+}
+
+pure below_keep_debuginfo(known: Known, below: List[Final]) -> Bool {
+  match known.goal.keeps_debuginfo {
+    followed_cargo.Direct => true in [has_debuginfo(item.node) for item in below]
+    followed_cargo.Linked => links_debuginfo(below)
+  }
+}
+
 # Settles the deferred settings, and makes one unit of a host and a target unit that then are the same.
-pure settled(known: Known, links: Map[List[Link]], node: Node, on_host: Bool, below: List[Node]) -> Result[Node, Error] {
+pure settled(known: Known, links: Map[List[Link]], node: Node, on_host: Bool, below: List[Final]) -> Result[Node, Error] {
   var profile = node.settings.profile
-  if node.settings.strip_deferred and ! has_debuginfo(node) and true not in [has_debuginfo(item) for item in below] {
-    profile = {...profile, strip: "debuginfo"}
+  let strips = node.settings.strip_deferred and ! below_keep_debuginfo(known, below)
+  let strips_first = known.goal.keeps_debuginfo == followed_cargo.Direct
+  if strips and strips_first {
+    profile = stripped(profile)
   }
   let shared = ! known.goal.explicit_target
   if on_host and shared and node.settings.debuginfo_deferred {
@@ -275,6 +295,9 @@ pure settled(known: Known, links: Map[List[Link]], node: Node, on_host: Bool, be
     if node_key(known, twin)? not in links {
       profile = {...profile, debuginfo: "none"}
     }
+  }
+  if strips and ! strips_first {
+    profile = stripped(profile)
   }
   let made = {...node, on_host: node.on_host or shared, settings: {...node.settings, profile: profile}}
   {...made, key: node_key(known, made)?}
@@ -310,11 +333,13 @@ export pure plan(space: workspace.Workspace, activated: features.Activated, goal
       let below = [
         Place(to: numbers.get(link.to.key)?, extern_name: link.extern_name) for link in links.get(key)?
       ]
-      let made = settled(known, links, now.node, now.purpose.on_host, [finals[link.to].node for link in below])?
+      let theirs = [finals[link.to] for link in below]
+      let made = settled(known, links, now.node, now.purpose.on_host, theirs)?
       let identity = f"{made.key}\n{[f"{link.to}" for link in below].join(",")}"
       if identity not in identities {
         identities[identity] = finals.len()
-        finals += [Final(order: made.key, node: made, links: below)]
+        let linked_debuginfo = has_debuginfo(made) or links_debuginfo(theirs)
+        finals += [Final(order: made.key, node: made, links: below, linked_debuginfo:)]
       }
       numbers[key] = identities.get(identity)?
     }

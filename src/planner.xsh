@@ -5,6 +5,7 @@ use capture_source
 use configuration
 use crates
 use features
+use followed_cargo
 use inputs
 use lockfile
 use profiles
@@ -132,6 +133,7 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let {options, ambient, ..} = request
   let root = Path(request.root)
   let cargo_home = Path(ambient.cargo_home)
+  let keeps_debuginfo = followed_cargo.keeps_debuginfo(Path(request.toolchain))?
   let absent = [file.display() for file in capture_source.config_files(root, cargo_home) if ! file.exists()?]
   let config = configuration.read(root, cargo_home)?
   let tools = capture_document.compiler(Path(request.toolchain), config, options.target)?
@@ -146,11 +148,13 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
     units.Goal(
       selected:, profile:, profile_table: profiles.table(space.document, config, profile)?,
       incremental: incremental(config, ambient)?, target: tools.target, explicit_target: options.target != "",
+      keeps_debuginfo:,
     ),
   )?
   check_compiler(tools.version, space, found)?
   let capture = capture_document.document(tools, root, root, space.details, found.units, found.roots)?
-  let sources = capture.sources.extend([capture_source.describe(file)? for file in space.above])
+  let decide = space.above.push(followed_cargo.record(Path(request.toolchain)))
+  let sources = capture.sources.extend([capture_source.describe(file)? for file in decide])
   let looked_for = absent.extend([file.display() for file in space.above])
   Planned(
     capture:,
