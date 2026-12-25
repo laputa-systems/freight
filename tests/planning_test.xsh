@@ -128,8 +128,9 @@ test a_planned_build_runs_what_cargo_runs { |ctx|
     test.eq(planned.exit_code, 0, name)?
     test.eq([program for program in planned.programs.keys() if Path(program).name() == "cargo"], [], "cargo runs")?
     let pair = builds.both(project, [])?
+    let freight = json.decode(builds.vendored(project, json.encode(pair.freight)?)?)?.require(recording.Recording)?
     let found = recording.compare(
-      pair.cargo, builds.target(project, "cargo").display(), pair.freight, builds.target(project, "freight").display(),
+      pair.cargo, builds.target(project, "cargo").display(), freight, builds.target(project, "freight").display(),
     )?
     test.eq([f"{row.key}: {row.what}" for row in found.differences], [], name)?
     test.ok(found.compared > 0, "at least one run is compared")?
@@ -163,6 +164,16 @@ test what_the_planner_does_not_know_is_an_error_that_names_it { |ctx|
     test.ok(refusal.message in planned.stderr, f"{refusal.edit.name}: {planned.stderr}")?
     test.ok(! (project.base / "capture.json").exists()?, f"{refusal.edit.name}: no document")?
   }
+}
+
+test an_offline_plan_names_the_packages_that_are_not_fetched { |ctx|
+  let project = builds.fixture(ctx, "features")?
+  let command = builds.plan_command(project, RELEASE)?[1..]
+  for entry in fs.children(project.base / "crates")? {
+    entry.path.remove()? when (entry.path / "wide-1.0.0").exists()? or (entry.path / "codec-0.3.9").exists()?
+  }
+  let planned = run.capture --text sh @command
+  test.ok("not in the cache: codec 0.3.9, wide 1.0.0" in planned.stderr, planned.stderr)?
 }
 
 test arguments_and_variables_that_change_a_build_are_not_ignored { |ctx|

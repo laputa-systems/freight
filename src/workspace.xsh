@@ -145,8 +145,10 @@ pure fits(wanted: manifest.Requirement, key: Str, item: lockfile.Locked, locals:
   if wanted.path == "" { item.source != "" } else { key in locals and locals.get(key)?.manifest.root == Path(wanted.path) }
 }
 
-## Read the workspace in `root`. `crates` holds the unpacked crates.io packages as NAME-VERSION.
-export proc read(root: Path, crates: Path, on: Platforms) -> Result[Workspace, Error] {
+## Read the workspace in `root`. `locked` is its lockfile and `unpacked` the directory of each package that has a checksum, by that checksum.
+export proc read(
+  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], on: Platforms,
+) -> Result[Workspace, Error] {
   let document = toml.read(root / "Cargo.toml")?.require(Map[Any])?
   let shared = manifest.Shared(root:, workspace: tables.table(document, "workspace")?)
   tables.only(shared.workspace, WORKSPACE_FIELDS, "the workspace table")?
@@ -163,14 +165,10 @@ export proc read(root: Path, crates: Path, on: Platforms) -> Result[Workspace, E
     }
   }
   check_resolver(document, shared.workspace)?
-  let locked = lockfile.read(root / "Cargo.lock")?
   let locals = local_packages(root, document, shared, locked)?
 
   var ids: Map[Str] = {}
   for {key, value: item} in locked {
-    if item.source not in ["", lockfile.CRATES_IO] {
-      return Err(tables.unsupported(f"the source {item.source} of {item.name}"))
-    }
     if item.source == "" and key not in locals {
       return Err(stale(f"it lists {item.name} {item.version}, which the workspace does not have"))
     }
@@ -216,10 +214,7 @@ export proc read(root: Path, crates: Path, on: Platforms) -> Result[Workspace, E
     let own = if local {
       locals.get(key)?.manifest
     } else {
-      let dir = crates / f"{item.name}-{item.version}"
-      if ! (dir / "Cargo.toml").exists()? {
-        return Err(tables.PlanError.Malformed(f"{item.name} {item.version} is not unpacked in {crates.display()}"))
-      }
+      let dir = unpacked.get(item.checksum)?
       let unshared = manifest.Shared(root: dir, workspace: {})
       let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, item.source, unshared)?
       {...read, details: {...read.details, id: id}}

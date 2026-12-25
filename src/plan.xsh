@@ -1,17 +1,20 @@
 ##! Works out the build that Cargo would do and writes it as a capture document, without starting Cargo.
 use capture_document
 use configuration
+use crates
 use features
+use lockfile
 use profiles
 use tables
 use units
 use workspace
 
-type Options = {release: Bool, all_members: Bool, target: Str, request: features.Request}
+type Options = {release: Bool, all_members: Bool, offline: Bool, target: Str, request: features.Request}
 
 pure options(arguments: List[Str]) -> Result[Options, Error] {
   var release = false
   var all_members = false
+  var offline = false
   var target = ""
   var names: List[Str] = []
   var all = false
@@ -25,6 +28,7 @@ pure options(arguments: List[Str]) -> Result[Options, Error] {
       "--release" => { release = true }
       "-r" => { release = true }
       "--workspace" => { all_members = true }
+      "--offline" => { offline = true }
       "--all-features" => { all = true }
       "--no-default-features" => { default = false }
       else => {
@@ -51,7 +55,7 @@ pure options(arguments: List[Str]) -> Result[Options, Error] {
       }
     }
   }
-  Options(release:, all_members:, target:, request: features.Request(names:, all:, default:))
+  Options(release:, all_members:, offline:, target:, request: features.Request(names:, all:, default:))
 }
 
 proc incremental(config: Map[Any]) -> Result[Bool?, Error] {
@@ -82,13 +86,15 @@ pure check_compiler(version: Str, space: workspace.Workspace, plan: units.Plan) 
   }
 }
 
-## Plan the build that `cargo build CARGO_ARGS` does in `project`, the root of a workspace, with the toolchain at `toolchain`, and write it to `out`. `crates` holds the unpacked crates.io packages as NAME-VERSION.
-cli main(toolchain: Path, project: Path, crates: Path, out: Path, ...cargo_args: List[Str]) {
+## Plan the build that `cargo build CARGO_ARGS` does in `project`, the root of a workspace, with the toolchain at `toolchain`, and write it to `out`. The locked crates that `cache` does not have yet are downloaded into it, unless CARGO_ARGS has `--offline`.
+cli main(toolchain: Path, project: Path, cache: Path, out: Path, ...cargo_args: List[Str]) {
   let asked = options(cargo_args)?
   let root = path.absolute(project)?.resolve()?
   let config = configuration.read(root, Path(e"CARGO_HOME" ?? f"{e"HOME"?}/.cargo"))?
   let tools = capture_document.compiler(toolchain, config, asked.target)?
-  let space = workspace.read(root, crates, {host: tools.host, target: tools.target, cfgs: tools.cfgs})?
+  let locked = lockfile.read(root / "Cargo.lock")?
+  let unpacked = crates.unpacked(lockfile.external(locked), cache, offline: asked.offline)?
+  let space = workspace.read(root, locked, unpacked, {host: tools.host, target: tools.target, cfgs: tools.cfgs})?
   let selected = if asked.all_members { space.members } else { space.defaults }
   let profile = if asked.release { "release" } else { "dev" }
   let plan = units.plan(

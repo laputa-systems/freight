@@ -94,7 +94,7 @@ Accepted for a workspace when:
 
 | Workspace | State |
 | --- | --- |
-| Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. The packages are not fetched yet, and the plan is not kept yet. |
+| Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. The plan is not kept yet. |
 | Forge, Kache, XSH | Not started. |
 
 `fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/features` covers the rules that Crabc does not use.

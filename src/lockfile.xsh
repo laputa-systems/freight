@@ -1,12 +1,10 @@
 ##! Cargo.lock, version 4.
+use crates
 use semver
 use tables
 
-## The source that the lockfile gives a package from crates.io.
-export const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-
-## A locked package. A package without a `source` is a directory of the workspace. `order` sorts as Cargo orders packages, and `dependencies` holds the keys of others.
-export type Locked = {name: Str, version: Str, source: Str, order: Str, dependencies: List[Str]}
+## A locked package. A package without a `source` is a directory of the workspace, and only one with a source has a `checksum`. `order` sorts as Cargo orders packages, and `dependencies` holds the keys of others.
+export type Locked = {name: Str, version: Str, source: Str, checksum: Str, order: Str, dependencies: List[Str]}
 
 type RawLocked = {name: Str, version: Str, source: Str?, checksum: Str?, dependencies: List[Str]?}
 
@@ -48,10 +46,18 @@ export proc read(file: Path) -> Result[Map[Locked], Error] {
   for package in listed {
     let source = package.source ?? ""
     packages[key(package.name, package.version, source)] = Locked(
-      name: package.name, version: package.version, source:,
+      name: package.name, version: package.version, source:, checksum: package.checksum ?? "",
       order: f"{package.name}\t{semver.sort_key(package.version)?}\t{source}",
       dependencies: [chosen(by_name.get(wanted.split(" ")[0]) ?? [], wanted)? for wanted in package.dependencies ?? []],
     )
   }
   packages
+}
+
+## The locked packages that are not directories of the workspace.
+export pure external(locked: Map[Locked]) -> List[crates.Crate] {
+  [
+    crates.Crate(name: item.name, version: item.version, source: item.source, sha256: item.checksum)
+    for item in locked.values() if item.source != ""
+  ]
 }
