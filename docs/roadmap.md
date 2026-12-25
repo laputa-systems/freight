@@ -96,7 +96,7 @@ Accepted for a workspace when:
 | --- | --- |
 | Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. Point 4 holds: 24 ms against Cargo's 92 ms with nothing to do ([measured](#a-kept-plan)). |
 | Forge | The plan equals Cargo's with nightly-2026-11-09 and `crt-static` off, 82 units, release and dev. Building it as Forge does [needs three more things](#what-forge-needs). |
-| Kache | Point 1 holds for release and dev, with and without `--workspace`, and after the three edits. Point 2 needed nothing new. Built through Freight without Cargo; its own tests were not run on that build. Point 4 holds: 47 ms against 104 ms. |
+| Kache | Point 1 holds for release and dev, with and without `--workspace`, and after the three edits. Point 2 needed nothing new. Point 4 holds: 47 ms against 104 ms. It is the first real job: see [Kache's CI](#kaches-ci). |
 | XSH | At `36d6927d6`, points 1 to 3 hold for everything except the git dependency `fz`: see [the git source](#the-git-source-of-xsh). A cold release build ran without Cargo. 18601 of XSH's native tests passed on Freight's build and 9 failed, which fail with the same messages on Cargo's. Point 4 holds: 111 ms against 165 ms. A dev build is refused, as said below. |
 
 `fixtures/crabc` holds Crabc's manifests at `d54ab67ab` and those of its locked packages, with empty sources, so that the test needs no network. `fixtures/xsh` holds XSH's in the same way, with `fz` as a path dependency. `fixtures/features` covers the rules that Crabc does not use, and `fixtures/sources` every kind of place a package can come from.
@@ -117,7 +117,7 @@ Builds with nothing to do, taking turns, 31 each, on 2026-12-25 on the shared ho
 
 Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a captured plan before.
 
-`bootstrap/buildlib-tasks` adds about 650 ms to every start, because it verifies the checksums of the XSH runtime and of Buildlib each time and reads the runtime four times for that. Started that way, Freight is slower than Cargo when nothing is to do. Buildlib's next release reads the runtime once, which was measured there at 107 ms for the whole start. That is still too much for point 4 through the launcher. What starts Freight in daily use has to be settled before a repository moves to it.
+`bootstrap/buildlib-tasks` checks the XSH runtime and Buildlib by checksum on every start. Since Buildlib's release `ef0be03` that takes 30 ms in all, against 510 ms before (`freight.xsh --help`, median of 15 each, taking turns, 2026-12-25, load 3 on 32 threads). It needs `openssl`; without it, `sha256sum` does the same check more slowly.
 
 ### The git source of XSH
 
@@ -125,7 +125,17 @@ Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a
 
 The tests and the measured builds use a copy in which `fz`, at the same commit, is the path dependency `third_party/fz`. Freight's release plan of the copy was compared with Cargo's plan of the unchanged workspace. All 259 units are the same, apart from the name and directory of `fz` and its mark as a local package, which decides whether a change in its files is looked for.
 
-There are two ways to finish this: publish `fz` to the fleet's crate registry, or fetch a git source by its commit. The owner decides.
+The owner chose to publish `fz` (2026-12-24). It is in the fleet's registry as `laputa-fz` 0.1.0, from the same sources ([fz #83](https://github.com/laputa-systems/fz/pull/83)). When XSH's master uses it, plan that master as it is and remove the copy. Freight then has no consumer that needs a git source.
+
+### Kache's CI
+
+Since 2026-12-25 Kache's CI builds its x86_64 musl release binaries with Freight too, beside the Cargo job ([kache #344](https://github.com/joshuarli/kache/pull/344)). The job doesn't block, and nothing uses its binaries. In its first run on a hosted runner:
+
+- the plans of `kache` and `kache-e2e` equalled Cargo's, and no `cargo` was in the container during the build;
+- all 50 end-to-end fixtures passed on Freight's binaries, and so did the negative control;
+- the build took 322 s from nothing. The Cargo job took 240 s, but it starts from main's cached dependencies.
+
+Before Freight can replace the Cargo job, the trial has to stay green over a period of ordinary changes and take no longer than the Cargo job, and ARM64 and the C/C++ oracle have to run on its binaries.
 
 ### What Forge needs
 
