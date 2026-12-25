@@ -10,7 +10,6 @@
 | `CARGO_MAKEFLAGS` | jobserver of the build, as two descriptors | jobserver of the build, as a FIFO | Each build has its own. Tasks and compiler threads share the tokens in both. |
 | `SSL_CERT_DIR`, `SSL_CERT_FILE` | set by Cargo's bundled OpenSSL | inherited | Cargo sets them in its own process as a side effect. |
 | `SHLVL` | inherited | one higher | Freight starts through a shell bootstrap. |
-
 | `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` of a locked package | `~/.cargo/registry/src/INDEX/NAME-VERSION` | `CACHE/SHA256/NAME-VERSION` | Only when Freight plans; see [package directories](#package-directories). |
 
 The comparison also skips variables that exist only because the two recordings are started differently: `PWD`, `XSH_MODULE_PATH`, `CARGO_TARGET_DIR`, `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_JOBS`, and `RUSTC` where a compile inherits it.
