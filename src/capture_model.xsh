@@ -2,7 +2,7 @@
 use capture_source
 
 ## The version of the capture document that this Freight reads and writes.
-export const CAPTURE_VERSION = 3
+export const CAPTURE_VERSION = 4
 
 ## One crate target of a package.
 export type Target = {
@@ -62,7 +62,7 @@ export type Package = {
 ## A `[env]` entry of Cargo's configuration.
 export type ConfigEnv = {value: Str, force: Bool}
 
-## A captured build.
+## A captured build. `root_flags` is what `cargo rustc` gives only the unit it was asked for.
 export type Capture = {
   version: Int,
   sources: List[capture_source.Source],
@@ -74,6 +74,7 @@ export type Capture = {
   linkers: Map[Str],
   host_rustflags: List[Str],
   target_rustflags: List[Str],
+  root_flags: List[Str],
   split_debuginfo: Map[List[Str]],
   cfgs: Map[List[Str]],
   libdirs: Map[Str],

@@ -156,14 +156,18 @@ pure requested_target(arguments: List[Str]) -> Result[Str, Error] {
   if found.is_empty() { "" } else { found[0] }
 }
 
-## Capture the build that `cargo build CARGO_ARGS` does in `project` with the toolchain at `toolchain`, and write it to `out`.
+## Capture the build that `cargo build CARGO_ARGS` does in `project` with the toolchain at `toolchain`, and write it to `out`. With a `--` among CARGO_ARGS it is `cargo rustc CARGO_ARGS`.
 cli main(toolchain: Path, project: Path, out: Path, ...cargo_args: List[Str]) {
   let cargo = toolchain / "bin/cargo"
   let rustc = toolchain / "bin/rustc"
-  let chosen_features = feature_arguments(cargo_args)
+  let cut = [index for index in range(cargo_args.len()) if cargo_args[index] == "--"]
+  let own_args = if cut.is_empty() { cargo_args } else { cargo_args[..cut[0]] }
+  let root_flags = if cut.is_empty() { [] } else { cargo_args[cut[0] + 1..] }
+  let command = if cut.is_empty() { "build" } else { "rustc" }
+  let chosen_features = feature_arguments(own_args)
   let documents = cd (project) {
     env ({RUSTC: rustc.display()}) {
-      let graph = run.text $cargo build --locked --offline --unit-graph -Z unstable-options @cargo_args
+      let graph = run.text $cargo $command --locked --offline --unit-graph -Z unstable-options @cargo_args
       let metadata = run.text $cargo metadata --format-version 1 --locked --offline @chosen_features
       let config = run.text $cargo -Z unstable-options config get --format json
       {graph, metadata, config}
@@ -177,10 +181,10 @@ cli main(toolchain: Path, project: Path, out: Path, ...cargo_args: List[Str]) {
   let metadata = json.decode(documents.metadata)?.require(RawMetadata)?
   let config = json.decode(documents.config)?.require(Map[Any])?
 
-  let requested = requested_target(cargo_args)?
-  let tools = capture_document.compiler(toolchain, config, requested)?
+  let requested = requested_target(own_args)?
+  let tools = capture_document.compiler(toolchain, config, requested, capture_document.environment_rustflags()?)?
   let capture = capture_document.document(
-    tools, project, Path(metadata.workspace_root), metadata.packages, units, raw_graph.roots,
+    tools, project, Path(metadata.workspace_root), metadata.packages, units, raw_graph.roots, root_flags,
   )?
   capture_document.save(capture, out)?
 }

@@ -196,18 +196,28 @@ proc config_env(config: Map[Any]) [error] -> Result[Map[model.ConfigEnv], Error]
   entries
 }
 
-proc rustflags_for(triple: Str, settings: TargetSettings, config: Map[Any]) [env, error] -> Result[List[Str], Error] {
-  if e"CARGO_ENCODED_RUSTFLAGS" is Ok(_) or e"RUSTFLAGS" is Ok(_) {
-    return Err(CaptureError.Unsupported("RUSTFLAGS in the environment; put them in Cargo's configuration"))
+## The compiler flags that the environment gives one build, or null. Cargo then takes none from its configuration, also when they are empty.
+export proc environment_rustflags() -> Result[List[Str]?, Error] {
+  if let Ok(encoded) = e"CARGO_ENCODED_RUSTFLAGS" {
+    return if encoded == "" { [] } else { encoded.split("\u{1f}") }
   }
+  if let Ok(words) = e"RUSTFLAGS" {
+    return [word.trim() for word in words.split(" ") if word.trim() != ""]
+  }
+  null
+}
+
+pure rustflags_for(triple: Str, settings: TargetSettings, config: Map[Any]) -> Result[List[Str], Error] {
   if triple in settings.rustflags {
     return settings.rustflags.get(triple)
   }
   flag_words((config.get("build") ?? {}).require(Map[Any])?.get("rustflags") ?? [])
 }
 
-## Ask the toolchain's compiler what a build for `requested` needs to know; an empty `requested` is a build without `--target`.
-export proc compiler(toolchain: Path, config: Map[Any], requested: Str) -> Result[Compiler, Error] {
+## Ask the toolchain's compiler what a build for `requested` needs to know; an empty `requested` is a build without `--target`. `given` holds the flags of this one build, which replace those of the configuration.
+export proc compiler(
+  toolchain: Path, config: Map[Any], requested: Str, given: List[Str]?,
+) -> Result[Compiler, Error] {
   let rustc = toolchain / "bin/rustc"
   let version = run.text $rustc -vV
   if "nightly" not in version {
@@ -217,7 +227,7 @@ export proc compiler(toolchain: Path, config: Map[Any], requested: Str) -> Resul
   let host = hosts[0]
   let settings = target_settings(config)?
   let target = if requested == "" { host } else { requested }
-  let target_rustflags = rustflags_for(target, settings, config)?
+  let target_rustflags = given ?? rustflags_for(target, settings, config)?
   var split_debuginfo: Map[List[Str]] = {}
   var cfgs: Map[List[Str]] = {}
   var libdirs: Map[Str] = {}
@@ -227,9 +237,9 @@ export proc compiler(toolchain: Path, config: Map[Any], requested: Str) -> Resul
     libdirs[triple] = (run.text $rustc --target $triple --print target-libdir).trim()
     let flags = if triple == target { target_rustflags } else { [] }
     let crate_types = [word for name in QUERIED_CRATE_TYPES for word in ["--crate-type", name]]
-    let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg
+    let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg < /dev/null
     cfgs[triple] = [line for line in printed.lines() if line != "proc_macro"]
-    let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names
+    let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names < /dev/null
     rejected[triple] = probe.stderr
   }
   Compiler(
@@ -238,11 +248,14 @@ export proc compiler(toolchain: Path, config: Map[Any], requested: Str) -> Resul
   )
 }
 
-## Put the document together for a build started in `project`. `packages` lists every locked package with a path and may list more than the units use.
+## Put the document together for a build started in `project`. `packages` lists every locked package with a path and may list more than the units use. `root_flags` are extra compiler flags for the one unit that the build is for.
 export proc document(
   tools: Compiler, project: Path, workspace_root: Path, packages: List[PackageDetails], units: List[model.BuildUnit],
-  roots: List[Int],
+  roots: List[Int], root_flags: List[Str],
 ) -> Result[model.Capture, Error] {
+  if ! root_flags.is_empty() and roots.len() != 1 {
+    return Err(CaptureError.Unsupported(f"compiler flags after '--' for {roots.len()} targets; they are for one"))
+  }
   for unit in units {
     let triple = if unit.platform == "" { tools.host } else { unit.platform }
     for crate_type in unit.target.crate_types {
@@ -275,6 +288,7 @@ export proc document(
     linkers: tools.linkers,
     host_rustflags: if tools.requested_target == "" { tools.target_rustflags } else { [] },
     target_rustflags: tools.target_rustflags,
+    root_flags:,
     split_debuginfo: tools.split_debuginfo,
     cfgs: tools.cfgs,
     libdirs: tools.libdirs,

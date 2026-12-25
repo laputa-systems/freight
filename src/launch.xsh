@@ -12,6 +12,8 @@ const SINGLE_COLON_INSTRUCTIONS = [
   "rerun-if-changed", "rerun-if-env-changed",
 ]
 
+const COLOUR = rx"\x1b\[[0-9;]*m"
+
 type Instructions = {
   result: model.ScriptResult,
   rerun_paths: List[Str],
@@ -164,7 +166,7 @@ proc child_env() [env, error] -> Result[Map[Bytes], Error] {
   var inherited: Map[Bytes] = {}
   for entry in env.entries()? {
     let name = entry.name.utf8()?
-    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "XSH_MODULE_PATH"] {
+    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "FREIGHT_PRIMARY", "XSH_MODULE_PATH"] {
       inherited[name] = entry.value
     }
   }
@@ -240,7 +242,9 @@ proc tree(root: Path, target_dir: Path, whole: Bool) [fs, error] -> Result[List[
   found
 }
 
+# rustc is always asked for colours, as Cargo does, and Cargo removes them for a file or a pipe.
 proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
+  let in_colour = unix.isatty(2)
   for line in file.lines()? {
     if ! line.starts_with("{") {
       eprint $line
@@ -248,7 +252,8 @@ proc show_messages(file: Path) [fs, io, error] -> Result[Unit, Error] {
     }
     let text = json.decode(line)?.require(Message)?.rendered ?? ""
     if text != "" {
-      eprint f"{text.trim_end()}\n"
+      let shown = if in_colour { text } else { COLOUR.replace(text, with: "") }
+      eprint f"{shown.trim_end()}\n"
     }
   }
 }
@@ -294,7 +299,8 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
   Path(spec.out_dir).mkdir(parents: true)?
   run_dir.mkdir(parents: true)?
 
-  var environment = child_env()?
+  # Cargo hands a script the flags as CARGO_ENCODED_RUSTFLAGS only.
+  var environment = child_env()?.remove("RUSTFLAGS")
   environment["NUM_JOBS"] = bytes.from_text(e"FREIGHT_JOBS"?)
   let dirs = plugin_dirs(spec.plugins, spec.target_dir)?
   let base = joined_library_path([spec.library_path])
@@ -309,7 +315,7 @@ proc run_script(spec: model.ScriptSpec, program: Str) -> Result[Int, Error] {
   let stdout = run_dir / "stdout"
   let stderr = run_dir / "stderr"
   let script = spawn process.command_argv(
-    program, [program], env: environment, env_clear: true, stdout:, stderr:, same_group: true,
+    program, [program], env: environment, env_clear: true, stdin: p"/dev/null", stdout:, stderr:, same_group: true,
   )?
   let status = wait script?
   let printed = stdout.read_text()?
@@ -352,6 +358,10 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
   out_dir.mkdir(parents: true)?
 
   var environment = child_env()?
+  # Another selection of packages must not compile a unit again, so this is no part of the task.
+  if Path(spec.unit).name() in e"FREIGHT_PRIMARY"?.split(",") {
+    environment["CARGO_PRIMARY_PACKAGE"] = b"1"
+  }
   var search_paths: List[model.SearchPath] = []
   var link_words: List[Str] = []
   var flag_words: List[Str] = []
@@ -392,7 +402,7 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
   let argv = [@command, @search_words, @link_words, @flag_words]
   let messages = Path(spec.unit) / "messages"
   let compiler = spawn process.command_argv(
-    argv[0], argv, env: environment, env_clear: true, stderr: messages, same_group: true,
+    argv[0], argv, env: environment, env_clear: true, stdin: p"/dev/null", stderr: messages, same_group: true,
   )?
   let status = run_until_metadata(compiler, messages, spec.early_signal)?
   show_messages(messages)?

@@ -70,7 +70,9 @@ proc apply(project: builds.Project, edit: Edit) -> Result[Unit, Error] {
 proc with_own_toolchain(project: builds.Project) -> Result[builds.Project, Error] {
   let own = project.base / "toolchain"
   (own / "bin").mkdir(parents: true)?
-  (own / "lib").mkdir()?
+  (own / "lib/rustlib").mkdir(parents: true)?
+  let record = "lib/rustlib/multirust-channel-manifest.toml"
+  let _ = fs.copy_file(project.toolchain / record, own / record)?
   (own / "bin/rustc").write(TOOLCHAIN.replace("REAL", with: (project.toolchain / "bin/rustc").display()), mode: 0o755)
   {...project, toolchain: own}
 }
@@ -144,7 +146,9 @@ test a_plan_is_made_again_for_other_arguments_variables_and_toolchains { |ctx|
     follows(project, variable, [], [variable])?
   }
   follows(project, "no variable")?
-  for name in ["CARGO_PROFILE_DEV_LTO", "CARGO_BUILD_TARGET", "RUSTFLAGS"] {
+  changes(project, "compiler flags of one build", [], ["RUSTFLAGS=-Cdebug-assertions=on"])?
+  follows(project, "no compiler flags")?
+  for name in ["CARGO_PROFILE_DEV_LTO", "CARGO_BUILD_TARGET"] {
     let refused = plan(project, [], [f"{name}=x"])?
     test.ok(! refused.ok and name in refused.message, f"{name}: {refused.message}")?
   }
@@ -158,6 +162,18 @@ test a_plan_is_made_again_for_other_arguments_variables_and_toolchains { |ctx|
   let other = env.get("FREIGHT_OTHER_TOOLCHAIN")?
   (project.toolchain / "bin/rustc").write(TOOLCHAIN.replace("REAL", with: f"{other}/bin/rustc"), mode: 0o755)
   changes(project, "another compiler in the same place")?
+
+  let record = project.toolchain / "lib/rustlib/multirust-channel-manifest.toml"
+  let known = record.read_text()?.lines()[..6].join("\n")
+  test.ok("(c07ac2c4d " in known, known)?
+  record.write(known.replace("c07ac2c4d", with: "ede6cefea"))
+  follows(project, "another Cargo in the same place")?
+  record.write(known.replace("c07ac2c4d", with: "0123456ab"))
+  let unknown = plan(project, [])?
+  test.ok(! unknown.ok and "Cargo 0123456ab" in unknown.message, unknown.message)?
+  record.remove()?
+  let unnamed = plan(project, [])?
+  test.ok(! unnamed.ok and "whose Cargo is unknown" in unnamed.message, unnamed.message)?
 }
 
 test a_plan_is_made_again_when_a_source_file_makes_a_target { |ctx|
@@ -268,6 +284,31 @@ test a_build_without_cargo_follows_its_plan { |ctx|
   let program = builds.target(project, "freight") / "release/third"
   let said = run.text $program
   test.eq(said, "third\n")?
+}
+
+test nothing_waits_for_input { |ctx|
+  let project = builds.fixture(ctx, "script")?
+  let script = project.root / "app/build.rs"
+  script.write(script.read_text()?.replace("fn main() {", with: "fn main() {\n    std::io::read_to_string(std::io::stdin()).unwrap();"))
+  let silent = project.base / "silent"
+  run mkfifo $silent
+  let command = builds.workspace_command(project, [], ["--release", "--workspace"])?
+  let built = run.capture --text timeout 120 sh -c "exec \"$@\" <> \"$0\"" $silent @command
+  test.ok(built.status.ok, built.stderr)?
+}
+
+test another_selection_compiles_nothing_again { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  let selections = [["-p", "app"], ["--workspace"], ["-p", "app"]]
+  for index, selection in selections {
+    let label = f"build {index + 1}, {selection.join(" ")}"
+    let ours = builds.workspace(project, ["--release", @selection])?
+    let theirs = builds.cargo(project, [], selection:)?
+    test.eq([ours.exit_code, theirs.exit_code], [0, 0], f"{label}: the exit codes")?
+    test.eq(recording.units_run(ours), recording.units_run(theirs), f"{label}: the units")?
+    test.eq(recording.units_run(ours).is_empty(), index > 0, f"{label}: only the first compiles")?
+    builds.same_runs(project, theirs, ours, label)?
+  }
 }
 
 proc large_crate(project: builds.Project) -> Result[Path, Error] {

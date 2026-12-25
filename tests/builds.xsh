@@ -95,6 +95,26 @@ export proc workspace_command(project: Project, options: List[Str], arguments: L
   ])?
 }
 
+## Record a build that Freight plans itself.
+export proc workspace(project: Project, arguments: List[Str]) -> Result[recording.Recording, Error] {
+  let command = workspace_command(project, [], arguments)?
+  env ({PATH: BUILD_PATH}) {
+    recording.record(project.base / "workspace.strace", project.base, command)?
+  }
+}
+
+## Fail when a run of Cargo's differs from Freight's.
+export proc same_runs(
+  project: Project, theirs: recording.Recording, ours: recording.Recording, label: Str,
+) -> Result[Unit, Error] {
+  let renamed = json.decode(vendored(project, json.encode(ours)?)?)?.require(recording.Recording)?
+  let found = recording.compare(
+    theirs, target(project, "cargo").display(), renamed, target(project, "freight").display(),
+  )?
+  let differences = [f"{row.key}: {row.what}, {row.reference} and {row.freight}" for row in found.differences]
+  test.ok(differences.is_empty(), f"{label}: {differences.join("; ")}")?
+}
+
 ## The document that Freight plans for `cargo build ARGUMENTS` and the one that it reads from Cargo. They name the same directories for the locked packages.
 export proc documents(project: Project, arguments: List[Str]) -> Result[Documents, Error] {
   let theirs = described(project, "capture", [], arguments)?
@@ -109,8 +129,10 @@ export proc capture(project: Project, arguments: List[Str]) -> Result[Unit, Erro
   let _ = described(project, "capture", [], ["--release", "--workspace", @arguments])?
 }
 
-## Record a Cargo build of the project's present state.
-export proc cargo(project: Project, arguments: List[Str]) -> Result[recording.Recording, Error] {
+## Record a Cargo build of the project's present state. `selection` says which members it builds. With a `--` among the arguments it is `cargo rustc`.
+export proc cargo(
+  project: Project, arguments: List[Str], selection: List[Str] = ["--workspace"],
+) -> Result[recording.Recording, Error] {
   env ({
     PATH: BUILD_PATH,
     RUSTC: (project.toolchain / "bin/rustc").display(),
@@ -119,7 +141,7 @@ export proc cargo(project: Project, arguments: List[Str]) -> Result[recording.Re
     CARGO_BUILD_JOBS: "4",
   }) {
     recording.record(project.base / "cargo.strace", project.root, [
-      (project.toolchain / "bin/cargo").display(), "build", "--locked", "--offline", "--release", "--workspace",
+      (project.toolchain / "bin/cargo").display(), if "--" in arguments { "rustc" } else { "build" }, "--locked", "--offline", "--release", @selection,
       @arguments,
     ])?
   }

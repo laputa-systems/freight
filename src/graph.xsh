@@ -15,8 +15,8 @@ export type Settings = {
   config_env: Map[Str],
 }
 
-## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start.
-export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]]}
+## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for.
+export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str]}
 
 type Names = {hash: Str, dir: Str, task: Str}
 type Closure = {to_link: List[Int], plugins: List[Int]}
@@ -174,6 +174,10 @@ pure package_of(capture: model.Capture, unit: model.BuildUnit) -> Result[model.P
   }
 }
 
+pure root_flags(capture: model.Capture, index: Int) -> List[Str] {
+  if index in capture.roots { capture.root_flags } else { [] }
+}
+
 pure unit_names(
   capture: model.Capture, settings: Settings, order: List[Int], modes: Map[Str],
 ) -> Result[Map[Names], Error] {
@@ -193,6 +197,7 @@ pure unit_names(
       lto: modes.get(f"{index}") ?? "",
       rustc: capture.rustc_version,
       rustflags: if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags },
+      root_flags: root_flags(capture, index),
       dependencies: dependencies |> sort(),
     })?
     let hash = bytes.from_text(identity).sha256().hex()[0..16]
@@ -518,6 +523,7 @@ pure compile_task(
     if ! package.local {
       yield @["--cap-lints", "allow"]
     }
+    yield @root_flags(capture, index)
     yield @if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags }
     yield "--force-warn=unused_crate_dependencies"
   }
@@ -526,9 +532,6 @@ pure compile_task(
   env["CARGO_CRATE_NAME"] = name
   if "bin" in unit.target.kind {
     env["CARGO_BIN_NAME"] = unit.target.name
-  }
-  if unit.package in primary {
-    env["CARGO_PRIMARY_PACKAGE"] = "1"
   }
   for dependency in unit.dependencies {
     if is_run(units[dependency.index]) {
@@ -733,5 +736,10 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
       }
     }
   }
-  Plan(tasks:, early:)
+  let asked: List[Str] = collect {
+    for index, unit in capture.units {
+      yield names.get(f"{index}")?.hash when unit.package in primary and ! is_run(unit)
+    }
+  }
+  Plan(tasks:, early:, primary: asked)
 }

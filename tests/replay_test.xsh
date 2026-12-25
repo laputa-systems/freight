@@ -61,6 +61,7 @@ test compiler_messages_are_shown { |ctx|
   test.ok(built.status.ok, built.stderr)?
   test.ok("never_called" in built.stderr, "the warning is shown")?
   test.ok("no-newline" not in built.stderr, built.stderr)?
+  test.ok("\u{1b}" not in built.stderr, "a pipe gets no colour codes")?
 }
 
 test comparison_finds_a_changed_flag_variable_directory_and_missing_run { |ctx|

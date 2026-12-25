@@ -88,14 +88,14 @@ One workspace at a time, smallest first: Crabc, Forge, Kache, XSH. A workspace i
 Accepted for a workspace when:
 
 1. The units, features, profiles, targets, host and target split and dependency edges are the same as in Cargo's `--unit-graph` for the same toolchain, manifests and lockfile, and stay the same after an edit to a feature, a dependency table and a profile. Tests run Cargo as the reference; the build path never starts it.
-2. A manifest key, lockfile version or `cfg` that Freight does not know is an error that names it.
+2. A manifest key, lockfile version, `cfg` or Cargo version that Freight does not know is an error that names it.
 3. The locked packages are fetched and their checksums verified without Cargo. The download belongs in Buildlib, as the [charter](charter.md) says.
 4. Planning and building with nothing to do takes no longer than Cargo's build with nothing to do. For XSH that leaves 9 ms, so a finished plan is kept and only checked for changed inputs.
 
 | Workspace | State |
 | --- | --- |
 | Crabc | Points 1 and 2 hold: the planned document is the same as the one read from Cargo, for x86-64 and AArch64 musl, for dev and release, with all features on, and after the three edits. Point 3 holds: from an empty cache, the 43 locked packages are fetched, checked against `Cargo.lock` and unpacked by Buildlib's `crates.xsh`. Point 4 holds: 24 ms against Cargo's 92 ms with nothing to do ([measured](#a-kept-plan)). |
-| Forge | The plan equals Cargo's with nightly-2026-11-09 and `crt-static` off, 82 units, release and dev. Building it as Forge does [needs three more things](#what-forge-needs). |
+| Forge | Points 1 to 3 hold at `94103cd6` with the toolchain it pins, nightly-2026-11-13. Freight builds the compiler plugin and the `forge` command as Forge's own scripts do, without Cargo: see [Forge as Forge builds it](#forge-as-forge-builds-it). Point 4 is not measured. |
 | Kache | Point 1 holds for release and dev, with and without `--workspace`, and after the three edits. Point 2 needed nothing new. Point 4 holds: 47 ms against 104 ms. It is the first real job: see [Kache's CI](#kaches-ci). |
 | XSH | Points 1 to 3 hold for XSH's master as it is, at `ba7e3f2ce`. The plan equals Cargo's for release, dev, `--workspace`, AArch64 musl and all features on: 259 units for a release build. From an empty cache, the 288 locked packages were fetched and checked, and a cold release build ran without Cargo. Point 4 was measured [before `fz` came from a registry](#a-kept-plan): 111 ms against 165 ms. The native tests were last run on a build of `36d6927d6`: 18601 passed and 9 failed, which fail with the same messages on Cargo's build. A dev build is refused, as said below. |
 
@@ -137,10 +137,11 @@ Since 2026-12-25 Kache's CI builds its x86_64 musl release binaries with Freight
 
 Before Freight can replace the Cargo job, the trial has to stay green over a period of ordinary changes and take no longer than the Cargo job, and ARM64 and the C/C++ oracle have to run on its binaries.
 
-### What Forge needs
+### Forge as Forge builds it
 
-- **The rules of its toolchain's Cargo.** Forge pins nightly-2026-11-13, whose Cargo decides differently when a profile strips debug information ([FRT-6](../TODO.md)).
-- **Compiler flags for one build.** `rustc_codegen_forge` is a shared library for the compiler and needs `-C target-feature=-crt-static`. Forge sets it in `RUSTFLAGS`, which the planner refuses; it only reads flags from Cargo's configuration files.
+Forge builds twice in one target directory: `rustc_codegen_forge`, a shared library that the compiler loads, and then the static `forge` command. `RUSTFLAGS` turns `crt-static` off for both, `cargo rustc --bin forge -- -C target-feature=+crt-static` turns it on for the command alone, and features are unified over the whole workspace so that both use the same dependencies. The planner takes all of this now, and it follows the rules of the Cargo in Forge's toolchain, which differ from the older one's when a profile strips debug information by itself.
+
+On 2026-12-25, both plans equalled Cargo's, 59 and 78 units, and so did those of the whole workspace for dev, release and AArch64. From an empty crate cache and without `cargo` on `PATH`, the plugin took 218 s and the command 75 s, with four jobs and 2.5 GB of memory on the busy shared host. The command is static and the plugin is a shared library. `forge setup` and `forge doctor` accepted them, and `forge build --release --no-llvm-fallback` compiled a program that ran correctly, which is the check in Forge's `scripts/ci/musl-host.sh`. Cargo's time was not measured beside it.
 
 Phase 1 ends when one real build job of a fleet repository runs on Freight without Cargo and gives the same result. The owner decides on that switch.
 

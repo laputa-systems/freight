@@ -21,6 +21,9 @@ on TERM [process] {
 ## Build the capture at `capture_file` into `target_dir` with at most `jobs` tasks and compiler threads at once. `--plan` stops before running anything. A second build of the same directory waits for the first.
 cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan = false) {
   let ambient = replay.ambient_env()?
+  for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
+    fail f"unsupported variable {name}: a capture already has its compiler flags" if name in ambient
+  }
   let capture = json.read(capture_file)?.require(model.Capture)?
   let edited = capture_source.changed(capture.sources)?
   if ! edited.is_empty() {
