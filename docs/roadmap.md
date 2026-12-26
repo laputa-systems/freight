@@ -144,6 +144,10 @@ Kache is the first consumer. Freight is ready to replace the Cargo job when all 
 
 A change that touches only documents doesn't count, and a red run that Freight caused starts the count again. The owner then decides on the switch. Choosing versions and changing the lockfile stay with Cargo.
 
+**2026-12-26. Keep Cargo in production.** Across five consecutive Kache trees ending at `4ecdca98`, the Freight builds, end-to-end tests and both compiler oracles passed on both architectures. Two trees used the matching PR run. With dependency caches restored, median build times for Cargo and Freight were 210 s and 241 s on x86_64 and 223 s and 235 s on ARM64. Both miss the speed gate.
+
+For the next comparison, count actual compiler invocations after restoring each dependency cache. A successful restore says nothing about which units the build reused. Freight's completed-unit total includes reused units. Separate tracing from timing and distinguish a local edit with warm application outputs from the hosted dependency-only restore. Cancellation, hardening and reproducibility still need hosted evidence.
+
 ### Forge as Forge builds it
 
 Forge builds twice in one target directory: `rustc_codegen_forge`, a shared library that the compiler loads, and then the static `forge` command. `RUSTFLAGS` turns `crt-static` off for both, `cargo rustc --bin forge -- -C target-feature=+crt-static` turns it on for the command alone, and features are unified over the whole workspace so that both use the same dependencies. The planner takes all of this now, and it follows the rules of the Cargo in Forge's toolchain, which differ from the older one's when a profile strips debug information by itself.
