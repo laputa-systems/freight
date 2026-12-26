@@ -135,7 +135,14 @@ Since 2026-12-25 Kache's CI builds its x86_64 musl release binaries with Freight
 - all 50 end-to-end fixtures passed on Freight's binaries, and so did the negative control;
 - the build took 322 s from nothing. The Cargo job took 240 s, but it starts from main's cached dependencies.
 
-Before Freight can replace the Cargo job, the trial has to stay green over a period of ordinary changes and take no longer than the Cargo job, and ARM64 and the C/C++ oracle have to run on its binaries.
+Kache is the first consumer. Freight is ready to replace the Cargo job when all of this has been seen in that CI:
+
+- Five code changes in a row are green on x86_64 and ARM64, with the end-to-end fixtures and the C/C++ oracle on Freight's binaries.
+- Both jobs start from restored dependency caches, and Freight's median build over those five is no slower than Cargo's on each architecture.
+- A build that is cancelled halfway leaves no process behind.
+- The binaries are static and hardened like Cargo's, and the same commit built twice gives identical files.
+
+A change that touches only documents doesn't count, and a red run that Freight caused starts the count again. The owner then decides on the switch. Choosing versions and changing the lockfile stay with Cargo.
 
 ### Forge as Forge builds it
 
