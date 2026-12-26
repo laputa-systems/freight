@@ -148,6 +148,22 @@ A change that touches only documents doesn't count, and a red run that Freight c
 
 For the next comparison, count actual compiler invocations after restoring each dependency cache. A successful restore says nothing about which units the build reused. Freight's completed-unit total includes reused units. Separate tracing from timing and distinguish a local edit with warm application outputs from the hosted dependency-only restore. Cancellation, hardening and reproducibility still need hosted evidence.
 
+The hosted logs for those five trees give a partial answer. All ten Cargo jobs print the same 14 package compilation announcements, all for Kache workspace packages; `kache-core` appears twice. None announces a registry package. An announcement is a package-level message, not a count of rustc invocations. Freight's ten jobs print the number of completed graph units, not which units ran, so the logs do not establish its rebuild count or why the timings differ. Both jobs restored their respective dependency caches. The [last x86_64 Cargo job](https://github.com/joshuarli/kache/actions/runs/51954123713/job/160632967914) and [Freight job](https://github.com/joshuarli/kache/actions/runs/51954123713/job/160632967944) show the distinction.
+
+On the shared x86_64 musl host, a separate replay of Kache `4ecdca98` with four jobs and the pinned nightly restored a dependency-only target for each tool. Both ran the same 24 named rustc invocations, including build-script helpers; neither compiled a registry crate. This local replay used the host linker and was not a hosted CI run. Freight at `f497096` has the same executable files as CI's pinned `145e346`. The trace establishes work counts, not the cause of the hosted time difference.
+
+A separate untraced build from each restored snapshot used 390.5 s of Cargo CPU and 525.4 s of Freight CPU, with 120.5 s and 422.0 s elapsed respectively. The host became much busier during Freight's run, and one pair cannot separate contention from a tool difference. Neither run hit its 4 GiB memory limit. These numbers do not settle a local performance comparison.
+
+To repeat the local count, build `kache` and `kache-e2e` once with each tool in separate target directories. Copy each target, remove the workspace `release/build/kache*` directories and top-level files in `release` from the copies, and restore each copy to its original absolute target path before its run. Keep the source, locked crates, toolchain and other environment unchanged. Cargo's CI cache action removes workspace outputs; Freight's cache preparation removes those same build directories and top-level files. The following commands run from the copied Kache source, with the pinned toolchain on `PATH` and absolute `CARGO_TARGET_DIR`, `FREIGHT`, `TOOLCHAIN`, `TARGET`, `CRATES` and `TRACE` exported for the selected run. They use four jobs and the existing admission gate:
+
+```sh
+export CARGO_BUILD_JOBS=4 CARGO_BUILD_RUSTC_WRAPPER= CARGO_NET_OFFLINE=true
+agent-admit --class bench --memory-max 4G -- strace -f --seccomp-bpf -e trace=execve -o "$TRACE" sh -ec 'cargo build --release -p kache; cargo build --release -p kache-e2e'
+rg 'execve\("[^"]*/rustc".*--crate-name' "$TRACE" | rg -v '"___"' | wc -l
+```
+
+For Freight, replace the command after `sh -ec` with `for package in kache kache-e2e; do sh "$FREIGHT/bootstrap/buildlib-tasks" "$FREIGHT/src/freight.xsh" "$TOOLCHAIN" "$PWD" "$TARGET" --jobs 4 --crates "$CRATES" -- --release -p "$package"; done`. The count includes helper compiles and excludes target probes named `___`. Restore the snapshot again and use `/usr/bin/time -v` in place of `strace` to measure CPU without tracing overhead.
+
 ### Forge as Forge builds it
 
 Forge builds twice in one target directory: `rustc_codegen_forge`, a shared library that the compiler loads, and then the static `forge` command. `RUSTFLAGS` turns `crt-static` off for both, `cargo rustc --bin forge -- -C target-feature=+crt-static` turns it on for the command alone, and features are unified over the whole workspace so that both use the same dependencies. The planner takes all of this now, and it follows the rules of the Cargo in Forge's toolchain, which differ from the older one's when a profile strips debug information by itself.
