@@ -1,7 +1,7 @@
 ##! What a task tells the launcher, and what a build-script run leaves for the units that use it.
 
 ## Raised with any change to what the launcher does with an unchanged task.
-export const LAUNCH_EPOCH = 1
+export const LAUNCH_EPOCH = 2
 
 ## The fields every task has.
 export type TaskHead = {kind: Str, unit: Str, env_file: Str}

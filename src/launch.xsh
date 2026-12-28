@@ -166,7 +166,7 @@ proc child_env() [env, error] -> Result[Map[Bytes], Error] {
   var inherited: Map[Bytes] = {}
   for entry in env.entries()? {
     let name = entry.name.utf8()?
-    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "FREIGHT_PRIMARY", "XSH_MODULE_PATH"] {
+    if name not in ["FREIGHT_JOBS", "FREIGHT_JOBSERVER", "FREIGHT_LIBRARY_PATH", "FREIGHT_PRIMARY", "FREIGHT_UNIT_EVENTS", "XSH_MODULE_PATH"] {
       inherited[name] = entry.value
     }
   }
@@ -429,11 +429,16 @@ proc run_task(document: Any, command: List[Str]) -> Result[Int, Error] {
   unit_dir.mkdir(parents: true)?
   (unit_dir / "started").write("")?
   Path(task.env_file).remove()?
-  match task.kind {
+  let code = (match task.kind {
     "script" => run_script(document.require(model.ScriptSpec)?, command[0])
     "compile" => run_compiler(document.require(model.CompileSpec)?, command)
     else => Err(LaunchError.Failed(f"unknown task kind '{task.kind}'"))
+  })?
+  let events = e"FREIGHT_UNIT_EVENTS" ?? ""
+  if code == 0 and events != "" {
+    (Path(events) / Path(task.env_file).name()).write(task.kind)?
   }
+  code
 }
 
 # Ends this process with everything its command left running. Buildlib starts each task in a process group of its own and only looks at whether the task succeeded.

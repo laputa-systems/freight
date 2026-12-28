@@ -1,6 +1,62 @@
 use builds
 use recording
 
+type Report = {version: Int, compiled: List[Str], scripts: List[Str], reused: List[Str]}
+
+proc report(project: builds.Project) -> Result[Report, Error] {
+  let command = builds.workspace_command(project, ["--report-units"], ["--release"])?
+  let ran = run.capture --text env @command
+  test.ok(ran.status.ok, ran.stderr)?
+  let rows = [line for line in ran.stdout.lines() if line.starts_with("{")]
+  test.eq(rows.len(), 1)?
+  let row = json.decode(rows[0])?.require(Report)?
+  test.eq(row.version, 1)?
+  row
+}
+
+test unit_report_tracks_only_this_build { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  let cold = report(project)?
+  test.eq(cold.compiled.len(), 4)?
+  test.eq(cold.scripts, [])?
+  test.eq(cold.reused, [])?
+  let warm = report(project)?
+  test.eq(warm.compiled, [])?
+  test.eq(warm.reused, cold.compiled)?
+  let file = project.root / "app/src/second.rs"
+  file.write(file.read_text()? + "\n// changed\n")
+  let edited = report(project)?
+  test.eq(edited.compiled.len(), 1)?
+  test.eq(edited.reused, [name for name in cold.compiled if name not in edited.compiled])?
+  let command = builds.workspace_command(project, ["--plan", "--report-units"], ["--release"])?
+  let refused = run.capture --text env @command
+  test.ok(! refused.status.ok and "--report-units requires an executed build" in refused.stderr, refused.stderr)?
+  file.write("invalid rust\n")
+  let broken = builds.workspace_command(project, ["--report-units"], ["--release"])?
+  let failed = run.capture --text env @broken
+  test.ok(! failed.status.ok and "\"compiled\"" not in failed.stdout, failed.stdout)?
+}
+
+test unit_report_separates_build_script_runs { |ctx|
+  let project = builds.fixture(ctx, "script")?
+  let cold = report(project)?
+  test.ok(! cold.compiled.is_empty() and ! cold.scripts.is_empty(), "compile and run are distinct")?
+  test.eq(cold.reused, [])?
+  let warm = report(project)?
+  test.eq(warm.compiled, [])?
+  test.eq(warm.scripts, [])?
+  test.eq(warm.reused |> sort(), [@cold.compiled, @cold.scripts] |> sort())?
+}
+
+test unit_report_refuses_configured_event_directory { |ctx|
+  let project = builds.fixture(ctx, "members")?
+  let config = project.root / ".cargo/config.toml"
+  config.write(config.read_text()? + "\n[env]\nFREIGHT_UNIT_EVENTS = { value = '', force = true }\n")
+  let command = builds.workspace_command(project, ["--report-units"], ["--release"])?
+  let ran = run.capture --text env @command
+  test.ok(! ran.status.ok and "FREIGHT_UNIT_EVENTS is reserved" in ran.stderr, ran.stderr)?
+}
+
 proc rebuilds(project: builds.Project, label: Str) -> Result[Unit, Error] {
   let pair = builds.both(project, [])?
   test.ok(recording.units_run(pair.cargo).len() > 0, f"{label}: Cargo runs a unit")?

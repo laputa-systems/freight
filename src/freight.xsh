@@ -24,8 +24,9 @@ proc default_crates() -> Result[Path, Error] {
 ## Do what `cargo build CARGO_ARGS` does in `project`, the root of a workspace, with the toolchain at `toolchain`, and put the results into `target_dir`. At most `jobs` tasks and compiler threads run at once. The plan is kept and made again only when something that it depends on has changed. Locked crates are unpacked into `crates`, by default in the user's cache directory. `--plan` stops before running anything.
 cli main(
   toolchain: Path, project: Path, target_dir: Path, jobs: Int = 4, wrapper = "", crates = "", plan = false,
-  ...cargo_args: List[Str],
+  report_units = false, ...cargo_args: List[Str],
 ) {
+  fail "--report-units requires an executed build" when report_units and plan
   let ambient = replay.ambient_env()?
   let {options, offline} = planner.arguments(cargo_args)?
   let cache = if crates == "" { default_crates()? } else { Path(crates) }
@@ -48,5 +49,5 @@ cli main(
     print f"planned {made.tasks.len()} units"
     made
   }
-  replay.carry_out(tasks, settings, target, jobs, plan)?
+  replay.carry_out(tasks, settings, target, jobs, plan, report_units:)?
 }
