@@ -142,13 +142,13 @@ Kache is the first consumer. Freight is ready to replace the Cargo job when all 
 - A build that is cancelled halfway leaves no process behind.
 - The binaries are static and hardened like Cargo's, and the same commit built twice gives identical files.
 
-A change that touches only documents doesn't count, and a red run that Freight caused starts the count again. After qualification, switch Kache's production job. Choosing versions and changing the lockfile stay with Cargo.
+A change that touches only documents doesn't count, and a red run that Freight caused starts the count again. Present the paired evidence for the owner's production decision as soon as all four gates pass. Choosing versions and changing the lockfile stay with Cargo.
 
-**2026-12-26. Keep Cargo in production.** Across five consecutive Kache trees ending at `4ecdca98`, the Freight builds, end-to-end tests and both compiler oracles passed on both architectures. Two trees used the matching PR run. With dependency caches restored, median build times for Cargo and Freight were 210 s and 241 s on x86_64 and 223 s and 235 s on ARM64. Both miss the speed gate.
+**Keep Cargo in production.** Across five consecutive Kache trees ending at `4ecdca98`, the Freight builds, end-to-end tests and both compiler oracles passed on both architectures. Two trees used the matching PR run. With dependency caches restored, median build times for Cargo and Freight were 210 s and 241 s on x86_64 and 223 s and 235 s on ARM64. Both miss the speed gate.
 
 For the next comparison, count actual compiler invocations after restoring each dependency cache. A successful restore says nothing about which units the build reused. Freight's completed-unit total includes reused units. Separate tracing from timing and distinguish a local edit with warm application outputs from the hosted dependency-only restore. Cancellation, hardening and reproducibility still need hosted evidence.
 
-**2026-12-28. Qualification remains open.** On x86_64, inspection of the five saved local Cargo and Freight binary pairs from the dependency-restore trial found static PIE, RELRO, immediate binding and a non-executable stack on both sides. These used the host linker and are not hosted evidence. A new local cancellation and reproducibility run did not start: `agent-admit` refused both a 4 GiB reservation and a 2 GiB preflight because the host budget was committed. Repeat the real-build checks when admission is available; hosted evidence on both architectures is still required.
+All five saved local x86_64 Cargo and Freight binary pairs from the dependency-restore trial showed static PIE, RELRO, immediate binding and a non-executable stack. They used the host linker. Run cancellation and reproducibility alongside the timing comparison on both hosted targets.
 
 The hosted logs for those five trees give a partial answer. All ten Cargo jobs print the same 14 package compilation announcements, all for Kache workspace packages; `kache-core` appears twice. None announces a registry package. An announcement is a package-level message, not a count of rustc invocations. Freight's ten jobs print the number of completed graph units, not which units ran, so the logs do not establish its rebuild count or why the timings differ. Both jobs restored their respective dependency caches. The [last x86_64 Cargo job](https://github.com/joshuarli/kache/actions/runs/51954123713/job/160632967914) and [Freight job](https://github.com/joshuarli/kache/actions/runs/51954123713/job/160632967944) show the distinction.
 
@@ -210,5 +210,6 @@ Stuff's roadmap approved a [test of confined build actions](https://github.com/l
 
 ## Later phases
 
-1. **Adoption.** `build`, `test` and `clippy` for one repository at a time, with its Cargo build path removed. Cargo continues to choose versions and update the lockfile.
-2. **Self-hosting.** XSH built by Freight on a released XSH.
+1. **Adoption.** Qualify `build`, `test` and `clippy` independently per repository. After Kache qualifies, advance Crabc, Forge and XSH in parallel and retire each superseded Cargo build path when its replacement passes.
+2. **Resolution.** Keep Cargo as the lockfile resolver and independent oracle until the corresponding capabilities qualify.
+3. **Self-hosting.** XSH built by Freight on a released XSH.
