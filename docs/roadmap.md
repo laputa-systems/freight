@@ -83,7 +83,7 @@ Before the shared token pool, every rustc started up to 32 threads and one compi
 
 Approved by the owner on 2026-12-24. Read a workspace's manifests and lockfile and produce the graph that Cargo would, so that a build and a changed manifest need no Cargo.
 
-One workspace at a time, smallest first: Crabc, Forge, Kache, XSH. A workspace is done before the next starts.
+Kache is the first production consumer after the qualification below. Advance Crabc, Forge and XSH next. Cargo remains the oracle and lockfile resolver.
 
 Accepted for a workspace when:
 
@@ -142,11 +142,13 @@ Kache is the first consumer. Freight is ready to replace the Cargo job when all 
 - A build that is cancelled halfway leaves no process behind.
 - The binaries are static and hardened like Cargo's, and the same commit built twice gives identical files.
 
-A change that touches only documents doesn't count, and a red run that Freight caused starts the count again. The owner then decides on the switch. Choosing versions and changing the lockfile stay with Cargo.
+A change that touches only documents doesn't count, and a red run that Freight caused starts the count again. After qualification, switch Kache's production job. Choosing versions and changing the lockfile stay with Cargo.
 
 **2026-12-26. Keep Cargo in production.** Across five consecutive Kache trees ending at `4ecdca98`, the Freight builds, end-to-end tests and both compiler oracles passed on both architectures. Two trees used the matching PR run. With dependency caches restored, median build times for Cargo and Freight were 210 s and 241 s on x86_64 and 223 s and 235 s on ARM64. Both miss the speed gate.
 
 For the next comparison, count actual compiler invocations after restoring each dependency cache. A successful restore says nothing about which units the build reused. Freight's completed-unit total includes reused units. Separate tracing from timing and distinguish a local edit with warm application outputs from the hosted dependency-only restore. Cancellation, hardening and reproducibility still need hosted evidence.
+
+**2026-12-28. Qualification remains open.** On x86_64, inspection of the five saved local Cargo and Freight binary pairs from the dependency-restore trial found static PIE, RELRO, immediate binding and a non-executable stack on both sides. These used the host linker and are not hosted evidence. A new local cancellation and reproducibility run did not start: `agent-admit` refused both a 4 GiB reservation and a 2 GiB preflight because the host budget was committed. Repeat the real-build checks when admission is available; hosted evidence on both architectures is still required.
 
 The hosted logs for those five trees give a partial answer. All ten Cargo jobs print the same 14 package compilation announcements, all for Kache workspace packages; `kache-core` appears twice. None announces a registry package. An announcement is a package-level message, not a count of rustc invocations. Freight's ten jobs print the number of completed graph units, not which units ran, so the logs do not establish its rebuild count or why the timings differ. Both jobs restored their respective dependency caches. The [last x86_64 Cargo job](https://github.com/joshuarli/kache/actions/runs/51954123713/job/160632967914) and [Freight job](https://github.com/joshuarli/kache/actions/runs/51954123713/job/160632967944) show the distinction.
 
@@ -174,7 +176,7 @@ Forge builds twice in one target directory: `rustc_codegen_forge`, a shared libr
 
 On 2026-12-25, both plans equalled Cargo's, 59 and 78 units, and so did those of the whole workspace for dev, release and AArch64. From an empty crate cache and without `cargo` on `PATH`, the plugin took 218 s and the command 75 s, with four jobs and 2.5 GB of memory on the busy shared host. The command is static and the plugin is a shared library. `forge setup` and `forge doctor` accepted them, and `forge build --release --no-llvm-fallback` compiled a program that ran correctly, which is the check in Forge's `scripts/ci/musl-host.sh`. Cargo's time was not measured beside it.
 
-Phase 1 ends when one real build job of a fleet repository runs on Freight without Cargo and gives the same result. The owner decides on that switch.
+Phase 1 ends when Kache's real production build job runs on Freight without Cargo and gives the same result, after the qualification above.
 
 Not part of it: choosing versions, changing a lockfile, publishing, and keys no fleet workspace uses.
 
@@ -208,6 +210,5 @@ Stuff's roadmap approved a [test of confined build actions](https://github.com/l
 
 ## Later phases
 
-1. **Resolution.** Write and update the lockfile.
-2. **Adoption.** `build`, `test` and `clippy` for one repository at a time, with its Cargo path removed.
-3. **Self-hosting.** XSH built by Freight on a released XSH.
+1. **Adoption.** `build`, `test` and `clippy` for one repository at a time, with its Cargo build path removed. Cargo continues to choose versions and update the lockfile.
+2. **Self-hosting.** XSH built by Freight on a released XSH.
