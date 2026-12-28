@@ -1,10 +1,13 @@
 ##! What a task tells the launcher, and what a build-script run leaves for the units that use it.
 
 ## Raised with any change to what the launcher does with an unchanged task.
-export const LAUNCH_EPOCH = 1
+export const LAUNCH_EPOCH = 2
+
+## The commands a completed Freight task can represent.
+export enum TaskKind: Str { Compile = "compile", Script = "script" }
 
 ## The fields every task has.
-export type TaskHead = {kind: Str, unit: Str, env_file: Str}
+export type TaskHead = {kind: TaskKind, unit: Str, env_file: Str}
 
 ## A build-script result that a compile uses. `own` is set for the compile's own package.
 export type ScriptUse = {result: Str, own: Bool}
@@ -15,7 +18,7 @@ export type Uplift = {from: Str, to: Str}
 ## What the launcher needs besides the rustc command. `depfile` is the file rustc writes; the launcher writes its own for Buildlib beside the stamp. `early_signal` is the FIFO that takes one byte when the metadata is written, or empty when nothing waits for that.
 export type CompileSpec = {
   epoch: Int,
-  kind: Str,
+  kind: TaskKind,
   unit: Str,
   env_file: Str,
   scripts: List[ScriptUse],
@@ -34,7 +37,7 @@ export type ScriptMetadata = {links: Str, result: Str}
 ## What the launcher needs besides the build script's path.
 export type ScriptSpec = {
   epoch: Int,
-  kind: Str,
+  kind: TaskKind,
   unit: Str,
   env_file: Str,
   out_dir: Str,

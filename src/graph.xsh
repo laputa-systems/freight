@@ -564,7 +564,7 @@ pure compile_task(
   let stamp = Path(f"{own.dir}/stamp")
   let spec = launch.CompileSpec(
     epoch: launch.LAUNCH_EPOCH,
-    kind: "compile",
+    kind: .Compile,
     unit: own.dir,
     env_file: env_file(settings, own),
     target_dir: settings.target_dir,
@@ -669,7 +669,7 @@ pure script_task(
   }
   let spec = launch.ScriptSpec(
     epoch: launch.LAUNCH_EPOCH,
-    kind: "script",
+    kind: .Script,
     unit: own.dir,
     env_file: env_file(settings, own),
     out_dir: f"{own.dir}/out",

@@ -52,6 +52,7 @@ export pure same_env(known: kept.Kept, ambient: Map[Bytes]) -> Bool {
 export pure tasks(
   capture: model.Capture, settings: graph.Settings, ambient: Map[Bytes],
 ) -> Result[graph.Plan, Error] {
+  fail "FREIGHT_UNIT_EVENTS is reserved for the task launcher" when "FREIGHT_UNIT_EVENTS" in capture.config_env
   graph.build_plan(capture, {...settings, config_env: configured_env(capture.config_env, ambient)})?
 }
 
@@ -94,8 +95,8 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
 }
 
 ## Run what is out of date in `target` with at most `jobs` tasks and compiler threads at once. With `only_plan` nothing runs.
-export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool) -> Result[Unit, Error] {
-  let {tasks, early, primary} = plan
+export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool, report_units = false) -> Result[Unit, Error] {
+  let tasks = plan.tasks
   forget_changed_env(tasks, graph.env_dir(settings))?
   if only_plan {
     print f"{make.plan_tasks(tasks)?.len()} tasks"
@@ -103,11 +104,31 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
   }
   let pool = target / ".freight/jobserver"
   jobserver.create(pool, jobs)?
+  if report_units {
+    tempdir events {
+      execute(plan, jobs, pool, events.display())?
+      var observed: Map[launch.TaskKind] = {}
+      for entry in fs.children(events)? {
+        observed[entry.name] = json.read(entry.path)?.require(launch.TaskKind)?
+      }
+      let compiled = [task.name for task in tasks if observed.get(task.name) is Ok(.Compile)]
+      let scripts = [task.name for task in tasks if observed.get(task.name) is Ok(.Script)]
+      fail "unexpected unit event" unless compiled.len() + scripts.len() == observed.len()
+      let reused = [task.name for task in tasks if task.name not in observed]
+      print (json.encode({version: 1, compiled, scripts, reused})?)
+    }
+  } else {
+    execute(plan, jobs, pool, "")?
+  }
+  print f"{tasks.len()} units are complete"
+}
+
+proc execute(plan: graph.Plan, jobs: Int, pool: Path, events: Str) -> Result[Unit, Error] {
+  let {tasks, early, primary} = plan
   env ({
     FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? "",
-    FREIGHT_PRIMARY: primary.join(","),
+    FREIGHT_PRIMARY: primary.join(","), FREIGHT_UNIT_EVENTS: events,
   }) {
     make.run_tasks(tasks, jobs, pool: pool, early:)?
   }
-  print f"{tasks.len()} units are complete"
 }
