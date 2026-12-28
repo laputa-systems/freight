@@ -107,12 +107,12 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
   if report_units {
     tempdir events {
       execute(plan, jobs, pool, events.display())?
-      var observed: Map[Str] = {}
+      var observed: Map[launch.TaskKind] = {}
       for entry in fs.children(events)? {
-        observed[entry.name] = entry.path.read_text()?
+        observed[entry.name] = json.read(entry.path)?.require(launch.TaskKind)?
       }
-      let compiled = [task.name for task in tasks if observed.get(task.name) is Ok("compile")]
-      let scripts = [task.name for task in tasks if observed.get(task.name) is Ok("script")]
+      let compiled = [task.name for task in tasks if observed.get(task.name) is Ok(.Compile)]
+      let scripts = [task.name for task in tasks if observed.get(task.name) is Ok(.Script)]
       fail "unexpected unit event" unless compiled.len() + scripts.len() == observed.len()
       let reused = [task.name for task in tasks if task.name not in observed]
       print (json.encode({version: 1, compiled, scripts, reused})?)

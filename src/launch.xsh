@@ -430,13 +430,12 @@ proc run_task(document: Any, command: List[Str]) -> Result[Int, Error] {
   (unit_dir / "started").write("")?
   Path(task.env_file).remove()?
   let code = (match task.kind {
-    "script" => run_script(document.require(model.ScriptSpec)?, command[0])
-    "compile" => run_compiler(document.require(model.CompileSpec)?, command)
-    else => Err(LaunchError.Failed(f"unknown task kind '{task.kind}'"))
+    model.Script => run_script(document.require(model.ScriptSpec)?, command[0])
+    model.Compile => run_compiler(document.require(model.CompileSpec)?, command)
   })?
   let events = e"FREIGHT_UNIT_EVENTS" ?? ""
   if code == 0 and events != "" {
-    (Path(events) / Path(task.env_file).name()).write(task.kind)?
+    (Path(events) / Path(task.env_file).name()).write(json.encode(task.kind)?)?
   }
   code
 }
