@@ -16,8 +16,35 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
-  test:
-    name: test
+  changes:
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ fromJSON(steps.filter.outputs.groups).build }}
+      clean: ${{ steps.boundary.outputs.clean }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: boundary
+        run: |
+          if git diff --quiet eca705ba75005dc5f5f1b511e3af361f010bd011 HEAD -- . ':(exclude)TODO.md' ':(exclude)docs/charter.md' ':(exclude)docs/roadmap.md' ':(exclude).github/ci-changed-paths.txt' ':(exclude).github/workflows/ci.yml' ':(exclude).github/workflows/actions.lock'; then
+            echo 'clean=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'clean=false' >> "$GITHUB_OUTPUT"
+          fi
+      - id: filter
+        uses: laputa-systems/buildlib/ci-filter@ca2ea43506119fe466f95f15ca18f49a98d0bda5
+        with:
+          mode: changes
+          table: .github/ci-changed-paths.txt
+  impact-test:
+    name: test (full)
+    needs: changes
+    if: ${{ needs.changes.outputs.build != 'false' || needs.changes.outputs.clean != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -36,3 +63,18 @@ jobs:
         run: make runtime
       - name: test
         run: make test
+  test:
+    name: test
+    if: ${{ always() }}
+    needs: [changes, impact-test]
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: laputa-systems/buildlib/ci-filter@ca2ea43506119fe466f95f15ca18f49a98d0bda5
+        with:
+          mode: aggregate
+          needs: ${{ toJSON(needs) }}
+          skippable: ${{ needs.changes.result == 'success' && needs.changes.outputs.build == 'false' && needs.changes.outputs.clean == 'true' && 'impact-test' || '' }}
+      - if: ${{ needs.changes.result != 'success' || (needs.impact-test.result != 'success' && !(needs.changes.outputs.build == 'false' && needs.changes.outputs.clean == 'true' && needs.impact-test.result == 'skipped')) }}
+        run: exit 1
