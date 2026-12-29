@@ -1,0 +1,5 @@
+@groups build
+.github/** *
+TODO.md -
+docs/charter.md -
+docs/roadmap.md -
