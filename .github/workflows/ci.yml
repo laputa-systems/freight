@@ -16,8 +16,27 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
-  test:
-    name: test
+  changes:
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ fromJSON(steps.filter.outputs.groups).build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        uses: laputa-systems/buildlib/ci-filter@3f0bf3906d97ffcdfe623fa814c23130f591995f
+        with:
+          mode: changes
+          table: .github/ci-changed-paths.txt
+  impact-test:
+    name: test (full)
+    needs: changes
+    if: ${{ needs.changes.outputs.build != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -26,6 +45,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Remove the files that cannot select this job
+        run: rm -f -- TODO.md docs/charter.md docs/roadmap.md
       - name: Install strace
         run: sudo apt-get update -qq && sudo apt-get install -y -qq strace
       - name: Allow unprivileged user namespaces
@@ -36,3 +57,16 @@ jobs:
         run: make runtime
       - name: test
         run: make test
+  test:
+    name: test
+    if: ${{ always() }}
+    needs: [changes, impact-test]
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: laputa-systems/buildlib/ci-filter@3f0bf3906d97ffcdfe623fa814c23130f591995f
+        with:
+          mode: aggregate
+          needs: ${{ toJSON(needs) }}
+          skippable: ${{ needs.changes.result == 'success' && needs.changes.outputs.build == 'false' && 'impact-test' || '' }}
