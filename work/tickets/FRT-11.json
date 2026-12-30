@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-11"
+  },
+  "title": "Schedule compilers and tests under one budget (T3)",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Tests wait until every test binary has linked, and nothing accounts for compilers and tests together.",
+  "recommendation": "Express tests as Buildlib tasks that need their binary, and share the admission of CPU and memory. Extend Buildlib's executor rather than adding one. Follow the test phases in docs/roadmap.md.",
+  "done_when": [
+    "A trace of Kache's or XSH's suite shows tests running while other crates compile, within the CPU and memory limits.",
+    "Paired build-and-test runs against Cargo with nextest report the difference, on the same inputs and cache state."
+  ],
+  "scope": [
+    "src",
+    "tests"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/freight",
+      "id": "FRT-9"
+    }
+  ]
+}

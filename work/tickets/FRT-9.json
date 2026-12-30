@@ -1,0 +1,31 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-9"
+  },
+  "title": "Run each test isolated and report as nextest does (T1)",
+  "priority": "P1",
+  "state": "open",
+  "problem": "Fleet repositories depend on nextest for process isolation, time limits, retries, shards and JUnit. Freight can run no test.",
+  "recommendation": "Put policy and reporting in Freight, and generic supervision and resource admission in Buildlib or XSH's runtime. Check what those already offer first. Follow the test phases in docs/roadmap.md.",
+  "done_when": [
+    "On the five qualification workspaces, the test inventory and each outcome equal those of pinned nextest.",
+    "Fixtures cover a panic, an abort, a signal, a time limit, a child that outlives its test, an ignored test, a custom harness and a flaky test, and leave no process behind, also after a cancellation.",
+    "The settings and filters in the roadmap's table work from `.config/nextest.toml`; any other is an error that names it.",
+    "JUnit, JSON, `--failed`, `--list`, `--stress` and shards work, and a failure prints a command that reproduces it.",
+    "A paired warm full-suite run is no slower than nextest, and a warm filtered run on the reference workspace adds under 50 ms."
+  ],
+  "scope": [
+    "src",
+    "tests",
+    "docs/differences.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/freight",
+      "id": "FRT-8"
+    }
+  ]
+}

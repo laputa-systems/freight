@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-10"
+  },
+  "title": "Remember test discovery and timings (T2)",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Listing starts every test binary on each run, and a run without timings cannot start long tests first or balance shards.",
+  "recommendation": "Key discovery by the executable's digest and the environment listing can read. Keep timings in a local SQLite file. Never keep a passing result as a reason to skip a test. Follow the test phases in docs/roadmap.md.",
+  "done_when": [
+    "A warm run starts no unchanged binary to list it, and a changed binary or discovery environment lists it again.",
+    "Damaged or absent history gives a correct run in the default order.",
+    "Paired runs show the effect on suite time, time to first failure and shard balance."
+  ],
+  "scope": [
+    "src",
+    "tests"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/freight",
+      "id": "FRT-9"
+    }
+  ]
+}

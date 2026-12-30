@@ -4,7 +4,7 @@
 
 **Phase 0 is finished: every gate passes** (2026-12-24). Freight builds Forge's tool, Kache and XSH correctly without Cargo, and it builds XSH as fast as Cargo with Kache does, cold and after one edit. The first version was 35% slower; [the result](#phase-0-result) says what closed the gap. [Phase 1](#phase-1-planning), planning without Cargo, started the same day with the owner's approval. What is left to make replay faster is in [Going faster](#going-faster).
 
-Phase 0 took over the build-graph experiment that Forge's [research plan](https://github.com/laputa-systems/forge/blob/main/docs/rust-stack-research.md) describes as lane C. The phases after phase 1 are a direction, not approved work.
+Phase 0 took over the build-graph experiment that Forge's [research plan](https://github.com/laputa-systems/forge/blob/main/docs/rust-stack-research.md) describes as lane C. The owner approved a second commitment on 2026-12-30: [`freight test`](#tests-replacing-cargo-test-and-nextest) replaces `cargo test` and nextest. The [later phases](#later-phases) are a direction, not approved work.
 
 ## Facts it starts from
 
@@ -221,8 +221,91 @@ Stuff's roadmap approved a [test of confined build actions](https://github.com/l
 - It adds about 10 ms to a script, which is not measurable in a whole build.
 - The declarations are wide: every script gets the same system directories. It was tested without Kache as the compiler wrapper; with it, a script that starts rustc would also need Kache's store.
 
+## Tests: replacing `cargo test` and nextest
+
+The owner made this a commitment on 2026-12-30: `freight test` becomes the preferred Rust test runner of the fleet, locally and in CI. It never delays [Kache's adoption](#kaches-ci). When the two compete for a lane, a host or a Buildlib change, Kache's build goes first.
+
+The gain comes from Freight knowing both the compiler graph and the test graph. A test binary can start while others still compile, and one budget can cover both.
+
+| Part | Owner |
+| --- | --- |
+| Test units, discovery, filters, order, retry policy, results and reports | Freight, in XSH |
+| Process isolation, time limits, output capture, process-tree cleanup, CPU and memory admission | Buildlib or XSH's runtime |
+
+Buildlib's part must not know about Rust, so that XSH tests, C oracles and fixtures can later run in the same graph.
+
+### What it must do
+
+- Run each test in its own process, in parallel over the whole workspace.
+- Select and list tests by package, binary, name and ignored state, and split a run into shards.
+- Retry a failed test, and report one that then passes as flaky rather than as passed.
+- Stop a test at its time limit together with everything it started.
+- Limit what runs together by CPU and memory, with groups for tests that must not overlap.
+- Write JUnit and structured JSON, and rerun only what failed last time.
+- Record how long each test took.
+
+It reads `.config/nextest.toml` directly. A setting or filter it does not know is an error that names it. On 2026-12-30 Kache, bbtree and Turso together used:
+
+| Kind | Used |
+| --- | --- |
+| Settings | `default-filter`, `slow-timeout` with `period` and `terminate-after`, `fail-fast`, `failure-output`, `test-threads`, `final-status-level`, `retries`, `junit.path` |
+| Filters | `package()`, `binary()` and `test()`, with `=` and `/regex/` matches, `not`, `&` and `\|` |
+| Arguments | `-E`, `--partition slice:`, `--run-ignored`, `--no-fail-fast`, `--failure-output` |
+
+cargo-mutants and Vanadium run nextest as well; T5 lists every caller before it replaces one.
+
+### Commands
+
+```text
+freight test                 build and run the workspace's tests
+freight test -p PKG          one package
+freight test --failed        what failed last time
+freight test --affected      packages that a change can reach
+freight test --list          the tests, without running them
+freight test --no-run        build only
+freight test --profile ci    settings of a nextest profile
+freight test --stress 100    run the selection 100 times
+freight test --format json   one bounded record for each result
+```
+
+A passing run prints a summary only. A failure gives the test, the panic location, the exit status or signal, the time taken, a bounded part of its output, the path of the full log, and a command that runs just that test again.
+
+### Phases
+
+Each phase works end to end on a real workspace before the next one depends on it.
+
+| Phase | Ticket | Result | Accepted when |
+| --- | --- | --- | --- |
+| T0 | FRT-8 | Builds test binaries without Cargo | The test units equal those of `cargo test --no-run --unit-graph`, and each artifact is found with its package, target and environment |
+| T1 | FRT-9 | Isolated runs and reports | The same tests and outcomes as pinned nextest, and no process left behind |
+| T2 | FRT-10 | Remembered discovery and timings, and order from them | A warm run lists no unchanged binary again, and changing a binary or its discovery environment lists it again |
+| T3 | FRT-11 | One schedule for compilers and tests | Tests start while other crates compile, within one CPU and memory budget |
+| T4 | FRT-12 | Doctests, `--affected`, faster execution | Doctest outcomes equal Cargo's, and `--affected` never skips a package that a change can reach |
+| T5 | FRT-13 | The fleet's test jobs on Freight | Each repository's Cargo test and nextest path is removed once its replacement passes |
+
+T0 extends the planner of phase 1 and can start now. T1 needs a supervised process group in Buildlib or XSH, so find out what exists before adding one.
+
+T2 keeps discovery by the digest of the executable and the environment that listing can read, and timings in a local SQLite file. Order: tests that failed last time, then those of changed packages, then the longest. Shards are balanced by predicted time, and a run without history still works.
+
+T4 starts `--affected` at whole packages and their dependents. Running several qualified tests in one process stays an opt-in experiment: a benchmark has to show a gain, and no phase depends on it.
+
+### Targets
+
+These are goals and not measurements.
+
+| Measure | Compared with pinned Cargo and nextest | Kind |
+| --- | --- | --- |
+| Tests found, and how each ends | Identical | Required |
+| Processes left after a run, a time limit or a cancellation | None | Required |
+| Warm full suite, execution only | No slower | Required |
+| Warm filtered run on a small reference workspace | Under 50 ms added | Required |
+| Build and test together | 10 to 25% faster | Aim |
+| Time to the first failure, when one exists | Twice as fast | Aim |
+
+Give both sides the same compiler, linker, allocator, cache state, and CPU and memory budget, and run them in pairs. Report execution alone and build plus execution separately. Qualify on Crabc, Kache, Forge, Tinyland and XSH, and on fixtures for panics, aborts, signals, time limits, orphaned children, ignored tests, custom harnesses and flaky tests.
+
 ## Later phases
 
-1. **Adoption.** Qualify `build`, `test` and `clippy` independently per repository. After Kache qualifies, advance Crabc, Forge and XSH in parallel and retire each superseded Cargo build path when its replacement passes.
+1. **Adoption.** Qualify `build` and `clippy` independently per repository; [T5](#phases) covers `test`. After Kache qualifies, advance Crabc, Forge and XSH in parallel and retire each superseded Cargo build path when its replacement passes.
 2. **Resolution.** Keep Cargo as the lockfile resolver and independent oracle until the corresponding capabilities qualify.
 3. **Self-hosting.** XSH built by Freight on a released XSH.

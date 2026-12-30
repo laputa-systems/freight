@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-8"
+  },
+  "title": "Plan and build test binaries without Cargo (T0)",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The planner makes build units only, so every fleet test job still needs Cargo to compile its tests.",
+  "recommendation": "Add test-mode units for libraries, binaries and integration tests, with dev-dependencies and the test profiles. Refuse benches and examples by name until a fleet workspace needs them. Follow the test phases in docs/roadmap.md.",
+  "done_when": [
+    "For Crabc, Kache, Forge, Tinyland and XSH, the units, features, profiles and edges equal those of `cargo test --no-run --unit-graph` with the same toolchain, and stay equal after an edit to a dev-dependency, a feature and a profile.",
+    "`freight test --no-run` builds Kache's test binaries with no `cargo` among the started programs, and lists each executable with its package, target, working directory and run environment."
+  ],
+  "scope": [
+    "src/units.xsh",
+    "src/planner.xsh",
+    "src/workspace.xsh",
+    "src/features.xsh",
+    "src/profiles.xsh",
+    "src/graph.xsh",
+    "src/launch.xsh",
+    "tests"
+  ]
+}
