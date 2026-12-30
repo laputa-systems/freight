@@ -30,8 +30,9 @@ current environment. Doctests are planned but not built.
 
 Freight leaves `CARGO` unset. If a test reads it with `env!("CARGO")`, as
 Kache's do, set `CARGO` yourself to the Cargo that the test should start. Then also set
-`RUSTUP_TOOLCHAIN` when you run the test, as rustup's `cargo` does. Without it,
-that Cargo may pick the rustc of another toolchain.
+`RUSTUP_HOME`, `CARGO_HOME` and `RUSTUP_TOOLCHAIN` when you run the test, as
+rustup's `cargo` does. Without them, a test that changes `HOME` finds no
+toolchain, and that Cargo may pick the rustc of another one.
 
 ## License
 

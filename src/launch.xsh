@@ -446,7 +446,7 @@ proc run_task(document: Any, command: List[Str]) -> Result[Int, Error] {
 # Ends this process with everything its command left running. Buildlib starts each task in a process group of its own and only looks at whether the task succeeded.
 proc end_group() [process, io, error] -> Result[Unit, Error] {
   # What this process has printed is still in its buffer, which does not outlive it.
-  io.flush_stderr()?
+  let _ = io.flush_stderr()
   process.kill_group(process.current_pid()?, signal: "KILL")?
 }
 

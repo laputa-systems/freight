@@ -24,6 +24,31 @@ test plans_equal_cargo_for_what_cargo_test_builds { |ctx|
   }
 }
 
+type Refusal = {edit: builds.Edit, arguments: List[Str], message: Str}
+
+test what_tests_can_ask_for_and_freight_cannot_do_is_an_error { |ctx|
+  let config = ".cargo/config.toml"
+  let none = {name: "nothing", file: config, old: "[env]", new: "[env]"}
+  let refusals: List[Refusal] = [
+    {edit: {name: "runner by configuration", file: config, old: "[env]", new: "[target.'cfg(unix)']\nrunner = \"/bin/env\"\n\n[env]"}, arguments: [], message: "target.'cfg(unix)'.runner"},
+    {edit: {name: "relative runner", file: config, old: "[env]", new: "[target.HOST]\nrunner = \"tools/run\"\n\n[env]"}, arguments: [], message: "the runner tools/run"},
+    {edit: {name: "crate type of a test", file: "app/Cargo.toml", old: "harness = false", new: "harness = false\ncrate-type = [\"lib\"]"}, arguments: [], message: "the test own-loop of"},
+    {edit: {name: "benchmark as a test", file: "app/Cargo.toml", old: "[dependencies]", new: "[[bench]]\nname = \"speed\"\ntest = true\n\n[dependencies]"}, arguments: [], message: "'test' in a benchmark"},
+    {edit: none, arguments: ["--", "--nocapture"], message: "arguments after '--'"},
+    {edit: none, arguments: ["--test", "absent"], message: "which no selected package has"},
+    {edit: {name: "no library", file: "own-main/Cargo.toml", old: "\n[lib]\nharness = false", new: "autolib = false\n\n[[bin]]\nname = \"own-main\"\npath = \"src/lib.rs\""}, arguments: ["-p", "own-main", "--lib"], message: "--lib, which no selected package has"},
+  ]
+  for refusal in refusals {
+    let project = builds.fixture(ctx, "testing")?
+    builds.apply(project, {...refusal.edit, new: refusal.edit.new.replace("HOST", with: project.host)})?
+    let command = builds.workspace_command(project, ["--tests"], refusal.arguments)?[1..]
+    let planned = run.capture --text sh @command
+    let label = [refusal.edit.name, @refusal.arguments].join(" ")
+    test.ok(! planned.status.ok, f"{label}: it fails")?
+    test.ok(refusal.message in planned.stderr, f"{label}: {planned.stderr}")?
+  }
+}
+
 test plans_for_tests_follow_edits { |ctx|
   let project = builds.fixture(ctx, "testing")?
   let edits: List[builds.Edit] = [

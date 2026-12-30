@@ -50,6 +50,8 @@ cli main(
     print f"planned {made.tasks.len()} units"
     made
   }
+  # A list from an earlier build does not describe this one.
+  (state / "tests.json").remove()? when ! plan
   replay.carry_out(tasks, settings, target, jobs, plan, report_units:)?
   if tests and ! plan {
     test_programs.list(tasks.programs, state / "tests.json")?
