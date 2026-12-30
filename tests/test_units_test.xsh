@@ -69,8 +69,10 @@ test plans_for_tests_follow_edits { |ctx|
 }
 
 test tests_are_built_as_cargo_builds_them { |ctx|
-  let project = builds.fixture(ctx, "testing")?
-  for arguments in [[], ["--features", "app/extra", "--target", project.host]] {
+  # Each build starts empty: a recording names a unit only when the build ran it.
+  for targeted in [false, true] {
+    let project = builds.fixture(ctx, "testing")?
+    let arguments = if targeted { ["--features", "app/extra", "--target", project.host] } else { [] }
     let label = f"tests {arguments.join(" ")}"
     let theirs = builds.cargo(project, arguments, testing: true)?
     let ours = builds.workspace(project, [@RELEASE, @arguments], options: ["--tests"])?
