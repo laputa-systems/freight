@@ -7,4 +7,4 @@ Read the [charter](docs/charter.md) and the [roadmap](docs/roadmap.md) before ch
 - An unsupported manifest feature, unit kind or build-script instruction is an error that names it. Never guess and never skip.
 - Build scripts and procedural macros run arbitrary code from dependencies. Only build projects the fleet already builds.
 - Run heavy builds through `agent-admit`.
-- Open work goes in `TODO.md` as `FRT-N` tickets; plans go in the roadmap.
+- Open work goes in `work/tickets/` as `FRT-N` tickets; plans go in the roadmap.
