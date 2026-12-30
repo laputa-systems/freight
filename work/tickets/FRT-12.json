@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-12"
+  },
+  "title": "Run doctests and select affected packages (T4)",
+  "priority": "P2",
+  "state": "open",
+  "problem": "nextest does not run doctests, so a repository that has them needs Cargo as well. Every change runs every test.",
+  "recommendation": "Run doctests through the toolchain's rustdoc in the same report. Start `--affected` at packages and their dependents, and select everything when a change cannot be placed. Follow the test phases in docs/roadmap.md.",
+  "done_when": [
+    "Doctest inventory and outcomes equal those of `cargo test --doc` on the qualification workspaces that have any.",
+    "For edits to source, a manifest, the lockfile, a build script and a file outside any package, `--affected` selects every package the edit can reach."
+  ],
+  "scope": [
+    "src",
+    "tests"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/freight",
+      "id": "FRT-9"
+    }
+  ]
+}

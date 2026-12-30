@@ -1,0 +1,30 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-13"
+  },
+  "title": "Move the fleet's Rust test jobs to Freight (T5)",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The commitment is complete only when repositories use `freight test` and their old paths are gone.",
+  "recommendation": "List each repository's Cargo test and nextest callers, then qualify and switch them one at a time. Use follow-up tickets in the repositories. Follow the test phases in docs/roadmap.md.",
+  "done_when": [
+    "Each listed Rust repository runs its tests through Freight locally and in CI, with the replaced Cargo test and nextest steps removed.",
+    "Repositories that cannot move are listed with the missing capability and its ticket."
+  ],
+  "scope": [
+    "docs/roadmap.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/freight",
+      "id": "FRT-9"
+    },
+    {
+      "repo": "laputa-systems/freight",
+      "id": "FRT-12"
+    }
+  ]
+}
