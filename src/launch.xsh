@@ -127,6 +127,8 @@ pure read_instructions(stdout: Str, spec: model.ScriptSpec) -> Result[Instructio
         }
         link_arguments += [model.LinkArgument(applies: f"bin={pair.name}", value: pair.value)]
       }
+      "rustc-link-arg-tests" => { link_arguments += [model.LinkArgument(applies: "test", value:)] }
+      "rustc-link-arg-examples" => { link_arguments += [model.LinkArgument(applies: "example", value:)] }
       "rustc-link-arg" => { link_arguments += [model.LinkArgument(applies: "all", value:)] }
       "rustc-cfg" => { cfgs += [value] }
       "rustc-check-cfg" => { check_cfgs += [value] }
@@ -414,6 +416,7 @@ proc run_compiler(spec: model.CompileSpec, command: List[Str]) -> Result[Int, Er
   write_depfile(Path(spec.unit) / "depfile", inputs.files)?
   write_env_inputs(Path(spec.env_file), [name for name in inputs.env if name not in script_env])?
   for {from, to} in spec.uplift {
+    Path(to).parent().mkdir(parents: true)?
     Path(to).remove()?
     match Path(from).hardlink(at: Path(to)) {
       Ok(_) => {}
@@ -441,7 +444,9 @@ proc run_task(document: Any, command: List[Str]) -> Result[Int, Error] {
 }
 
 # Ends this process with everything its command left running. Buildlib starts each task in a process group of its own and only looks at whether the task succeeded.
-proc end_group() [process, error] -> Result[Unit, Error] {
+proc end_group() [process, io, error] -> Result[Unit, Error] {
+  # What this process has printed is still in its buffer, which does not outlive it.
+  let _ = io.flush_stderr()
   process.kill_group(process.current_pid()?, signal: "KILL")?
 }
 

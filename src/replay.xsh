@@ -62,7 +62,7 @@ export pure record(
 ) -> Result[kept.Kept, Error] {
   kept.Kept(
     key:, inputs: found, config_env: capture.config_env, chosen: configured_env(capture.config_env, ambient),
-    tasks: [kept.saved(task)? for task in made.tasks], early: made.early, primary: made.primary,
+    tasks: [kept.saved(task)? for task in made.tasks], early: made.early, primary: made.primary, programs: made.programs,
   )
 }
 

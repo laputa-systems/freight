@@ -6,8 +6,6 @@ type Kept = {tasks: Any}
 
 type Outcome = {ok: Bool, planned: Bool, message: Str}
 
-type Edit = {name: Str, file: Str, old: Str, new: Str}
-
 const TOOLCHAIN = r"""#!/bin/sh
 if test -e "$0.edit"; then
   mv "$0.edit" "$0.done"
@@ -59,13 +57,6 @@ proc changes(project: builds.Project, label: Str, arguments: List[Str] = [], var
   test.ok(tasks(project)? != before, f"{label}: other tasks")?
 }
 
-proc apply(project: builds.Project, edit: Edit) -> Result[Unit, Error] {
-  let path = project.root / edit.file
-  let text = path.read_text()?
-  test.ok(edit.old in text, f"{edit.name}: {edit.file} has the text to replace")?
-  path.write(text.replace(edit.old, with: edit.new))
-}
-
 # A toolchain directory whose compiler can be replaced or can edit the project while it is asked about itself.
 proc with_own_toolchain(project: builds.Project) -> Result[builds.Project, Error] {
   let own = project.base / "toolchain"
@@ -80,7 +71,7 @@ proc with_own_toolchain(project: builds.Project) -> Result[builds.Project, Error
 test a_plan_is_made_again_when_a_manifest_or_configuration_changes { |ctx|
   let project = builds.fixture(ctx, "features")?
   follows(project, "a first plan")?
-  let edits: List[Edit] = [
+  let edits: List[builds.Edit] = [
     {name: "a profile", file: "Cargo.toml", old: "[profile.dev]", new: "[profile.dev]\nopt-level = 1"},
     {name: "an inherited field", file: "Cargo.toml", old: "rust-version = \"1.85\"", new: "rust-version = \"1.86\""},
     {name: "a member's features", file: "app/Cargo.toml", old: "std = [\"base/two\",", new: "std = ["},
@@ -88,7 +79,7 @@ test a_plan_is_made_again_when_a_manifest_or_configuration_changes { |ctx|
     {name: "Cargo's configuration", file: ".cargo/config.toml", old: "[source.crates-io]", new: "[profile.dev]\ncodegen-units = 3\n\n[source.crates-io]"},
   ]
   for edit in edits {
-    apply(project, edit)?
+    builds.apply(project, edit)?
     changes(project, edit.name)?
   }
   let locked = project.root / "Cargo.lock"
@@ -104,11 +95,11 @@ test a_plan_is_made_again_when_a_manifest_or_configuration_changes { |ctx|
   let manifest = project.root / "Cargo.toml"
   let reference = project.base / "reference"
   run touch -r $manifest $reference
-  apply(project, {name: "the same size", file: "Cargo.toml", old: "opt-level = 1\n", new: "opt-level = 2\n"})?
+  builds.apply(project, {name: "the same size", file: "Cargo.toml", old: "opt-level = 1\n", new: "opt-level = 2\n"})?
   run touch -r $reference $manifest
   changes(project, "an edit that keeps the size and the time of modification")?
 
-  apply(project, {name: "a lockfile that does not fit", file: "Cargo.lock", old: " \"unix-only\",\n", new: ""})?
+  builds.apply(project, {name: "a lockfile that does not fit", file: "Cargo.lock", old: " \"unix-only\",\n", new: ""})?
   let refused = plan(project, [])?
   test.ok(! refused.ok and "Cargo.lock is out of date" in refused.message, refused.message)?
 }
@@ -116,15 +107,15 @@ test a_plan_is_made_again_when_a_manifest_or_configuration_changes { |ctx|
 test a_plan_is_made_again_when_a_patch_or_a_registry_changes { |ctx|
   let project = builds.fixture(ctx, "sources")?
   follows(project, "a first plan")?
-  let edits: List[Edit] = [
+  let edits: List[builds.Edit] = [
     {name: "a patched package", file: "forks/inner/Cargo.toml", old: "edition = \"2021\"", new: "edition = \"2018\""},
     {name: "a workspace that a dependency has for itself", file: "apart/Cargo.toml", old: "dead_code = \"forbid\"", new: "dead_code = \"deny\""},
   ]
   for edit in edits {
-    apply(project, edit)?
+    builds.apply(project, edit)?
     changes(project, edit.name)?
   }
-  apply(project, {name: "a registry", file: ".cargo/config.toml", old: "[registries.private]", new: "[registries.other]"})?
+  builds.apply(project, {name: "a registry", file: ".cargo/config.toml", old: "[registries.private]", new: "[registries.other]"})?
   let refused = plan(project, [])?
   test.ok(! refused.ok and "the registry private" in refused.message, refused.message)?
 }
@@ -208,7 +199,7 @@ test a_plan_is_made_again_when_a_source_file_makes_a_target { |ctx|
   holds(project, "the member removed")?
 
   let plain = builds.fixture(ctx, "plain")?
-  apply(plain, {name: "no workspace table", file: "Cargo.toml", old: "\n[workspace]", new: ""})?
+  builds.apply(plain, {name: "no workspace table", file: "Cargo.toml", old: "\n[workspace]", new: ""})?
   let release = ["--release"]
   follows(plain, "a package without a workspace table", release)?
   (plain.base / "Cargo.toml").write("[workspace]\nmembers = [\"plain\"]\n")

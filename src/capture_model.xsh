@@ -2,7 +2,7 @@
 use capture_source
 
 ## The version of the capture document that this Freight reads and writes.
-export const CAPTURE_VERSION = 4
+export const CAPTURE_VERSION = 5
 
 ## One crate target of a package.
 export type Target = {
@@ -44,7 +44,7 @@ export type BuildUnit = {
   dependencies: List[Dependency],
 }
 
-## What a unit needs to know about its package. `env` holds the `CARGO_PKG_*` values.
+## What a unit needs to know about its package. `env` holds the `CARGO_PKG_*` values. `own_main` lists the targets, such as `lib` or `test NAME`, whose tests have a `main` of their own, and is empty for a package that is not local.
 export type Package = {
   name: Str,
   root: Str,
@@ -57,12 +57,13 @@ export type Package = {
   has_lib: Bool,
   has_build_script: Bool,
   bins: List[Str],
+  own_main: List[Str],
 }
 
 ## A `[env]` entry of Cargo's configuration.
 export type ConfigEnv = {value: Str, force: Bool}
 
-## A captured build. `root_flags` is what `cargo rustc` gives only the unit it was asked for.
+## A captured build. `root_flags` is what `cargo rustc` gives only the unit it was asked for. `runners` holds the commands that Cargo's configuration puts before a program that it runs, by target.
 export type Capture = {
   version: Int,
   sources: List[capture_source.Source],
@@ -72,6 +73,7 @@ export type Capture = {
   requested_target: Str,
   workspace_root: Str,
   linkers: Map[Str],
+  runners: Map[List[Str]],
   host_rustflags: List[Str],
   target_rustflags: List[Str],
   root_flags: List[Str],

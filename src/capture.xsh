@@ -95,7 +95,7 @@ pure checked_unit(raw: Any) -> Result[model.BuildUnit, Error] {
   if unit.target.edition not in EDITIONS {
     return Err(CaptureError.Unsupported(f"edition {unit.target.edition} of {what}"))
   }
-  if unit.mode not in ["build", "run-custom-build"] {
+  if unit.mode not in ["build", "test", "doctest", "run-custom-build"] {
     return Err(CaptureError.Unsupported(f"unit mode '{unit.mode}' of {what}"))
   }
   if json.encode(unit.profile.trim_paths)? != "\"none\"" {
@@ -156,18 +156,18 @@ pure requested_target(arguments: List[Str]) -> Result[Str, Error] {
   if found.is_empty() { "" } else { found[0] }
 }
 
-## Capture the build that `cargo build CARGO_ARGS` does in `project` with the toolchain at `toolchain`, and write it to `out`. With a `--` among CARGO_ARGS it is `cargo rustc CARGO_ARGS`.
-cli main(toolchain: Path, project: Path, out: Path, ...cargo_args: List[Str]) {
+## Capture the build that `cargo build CARGO_ARGS` does in `project` with the toolchain at `toolchain`, and write it to `out`. With a `--` among CARGO_ARGS it is `cargo rustc CARGO_ARGS`, and with `--tests` it is `cargo test --no-run CARGO_ARGS`.
+cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args: List[Str]) {
   let cargo = toolchain / "bin/cargo"
   let rustc = toolchain / "bin/rustc"
   let cut = [index for index in range(cargo_args.len()) if cargo_args[index] == "--"]
   let own_args = if cut.is_empty() { cargo_args } else { cargo_args[..cut[0]] }
   let root_flags = if cut.is_empty() { [] } else { cargo_args[cut[0] + 1..] }
-  let command = if cut.is_empty() { "build" } else { "rustc" }
+  let command = if tests { ["test", "--no-run"] } else if cut.is_empty() { ["build"] } else { ["rustc"] }
   let chosen_features = feature_arguments(own_args)
   let documents = cd (project) {
     env ({RUSTC: rustc.display()}) {
-      let graph = run.text $cargo $command --locked --offline --unit-graph -Z unstable-options @cargo_args
+      let graph = run.text $cargo @command --locked --offline --unit-graph -Z unstable-options @cargo_args
       let metadata = run.text $cargo metadata --format-version 1 --locked --offline @chosen_features
       let config = run.text $cargo -Z unstable-options config get --format json
       {graph, metadata, config}

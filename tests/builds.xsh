@@ -18,6 +18,9 @@ export type Pair = {cargo: recording.Recording, freight: recording.Recording}
 ## The build that Cargo describes and the one that Freight plans, for the same state of a project.
 export type Documents = {cargo: capture_model.Capture, freight: capture_model.Capture}
 
+## A change to one file of a fixture.
+export type Edit = {name: Str, file: Str, old: Str, new: Str}
+
 ## Where the planner finds the locked packages of a fixture, unpacked.
 export pure cache(project: Project) -> Path {
   project.base / "crates"
@@ -55,10 +58,13 @@ export pure target(project: Project, tool: Str) -> Path {
   project.base / f"{tool}-target"
 }
 
-proc described(project: Project, program: Str, crates: List[Str], arguments: List[Str]) -> Result[Path, Error] {
+proc described(
+  project: Project, program: Str, crates: List[Str], arguments: List[Str], testing: Bool = false,
+) -> Result[Path, Error] {
   let out = project.base / f"{program}.json"
   let command = script(f"{program}.xsh", [
-    project.toolchain.display(), project.root.display(), @crates, out.display(), "--", @arguments,
+    project.toolchain.display(), project.root.display(), @crates, out.display(), @if testing { ["--tests"] } else { [] }, "--",
+    @arguments,
   ])?
   let status = process.run(process.command_argv(command[0], command))?
   if status.shell_code()? != 0 {
@@ -96,8 +102,10 @@ export proc workspace_command(project: Project, options: List[Str], arguments: L
 }
 
 ## Record a build that Freight plans itself.
-export proc workspace(project: Project, arguments: List[Str]) -> Result[recording.Recording, Error] {
-  let command = workspace_command(project, [], arguments)?
+export proc workspace(
+  project: Project, arguments: List[Str], options: List[Str] = [],
+) -> Result[recording.Recording, Error] {
+  let command = workspace_command(project, options, arguments)?
   env ({PATH: BUILD_PATH}) {
     recording.record(project.base / "workspace.strace", project.base, command)?
   }
@@ -115,13 +123,38 @@ export proc same_runs(
   test.ok(differences.is_empty(), f"{label}: {differences.join("; ")}")?
 }
 
-## The document that Freight plans for `cargo build ARGUMENTS` and the one that it reads from Cargo. They name the same directories for the locked packages.
-export proc documents(project: Project, arguments: List[Str]) -> Result[Documents, Error] {
-  let theirs = described(project, "capture", [], arguments)?
-  let ours = described(project, "plan", [cache(project).display()], ["--offline", @arguments])?
+## The document that Freight plans for `cargo build ARGUMENTS`, or with `testing` for `cargo test --no-run ARGUMENTS`, and the one that it reads from Cargo. They name the same directories for the locked packages.
+export proc documents(project: Project, arguments: List[Str], testing: Bool = false) -> Result[Documents, Error] {
+  let theirs = described(project, "capture", [], arguments, testing:)?
+  let ours = described(project, "plan", [cache(project).display()], ["--offline", @arguments], testing:)?
   Documents(
     cargo: json.read(theirs)?.require(capture_model.Capture)?, freight: json.decode(vendored(project, ours.read_text()?)?)?.require(capture_model.Capture)?,
   )
+}
+
+## Change the project's copy.
+export proc apply(project: Project, edit: Edit) -> Result[Unit, Error] {
+  let path = project.root / edit.file
+  let text = path.read_text()?
+  test.ok(edit.old in text, f"{edit.name}: {edit.file} has the text to replace")?
+  path.write(text.replace(edit.old, with: edit.new))
+}
+
+## Fail unless the document that Freight plans is Cargo's, and return it.
+export proc same(
+  project: Project, arguments: List[Str], label: Str, testing: Bool = false,
+) -> Result[capture_model.Capture, Error] {
+  let {cargo, freight} = documents(project, arguments, testing:)?
+  test.eq(freight.units.len(), cargo.units.len(), f"{label}: units")?
+  for index, unit in cargo.units {
+    test.eq(json.encode(freight.units[index])?, json.encode(unit)?, f"{label}: unit {index}")?
+  }
+  test.eq(freight.packages.keys(), cargo.packages.keys(), f"{label}: packages")?
+  for {key, value} in cargo.packages {
+    test.eq(json.encode(freight.packages.get(key)?)?, json.encode(value)?, f"{label}: {key}")?
+  }
+  test.eq(json.encode(freight)?, json.encode(cargo)?, f"{label}: the whole document")?
+  cargo
 }
 
 ## Read the project's unit graph again, as a changed manifest or configuration needs.
@@ -129,10 +162,11 @@ export proc capture(project: Project, arguments: List[Str]) -> Result[Unit, Erro
   let _ = described(project, "capture", [], ["--release", "--workspace", @arguments])?
 }
 
-## Record a Cargo build of the project's present state. `selection` says which members it builds. With a `--` among the arguments it is `cargo rustc`.
+## Record a Cargo build of the project's present state. `selection` says which members it builds. With a `--` among the arguments it is `cargo rustc`, and with `testing` it is `cargo test --no-run`.
 export proc cargo(
-  project: Project, arguments: List[Str], selection: List[Str] = ["--workspace"],
+  project: Project, arguments: List[Str], selection: List[Str] = ["--workspace"], testing: Bool = false,
 ) -> Result[recording.Recording, Error] {
+  let command = if testing { ["test", "--no-run"] } else if "--" in arguments { ["rustc"] } else { ["build"] }
   env ({
     PATH: BUILD_PATH,
     RUSTC: (project.toolchain / "bin/rustc").display(),
@@ -141,8 +175,7 @@ export proc cargo(
     CARGO_BUILD_JOBS: "4",
   }) {
     recording.record(project.base / "cargo.strace", project.root, [
-      (project.toolchain / "bin/cargo").display(), if "--" in arguments { "rustc" } else { "build" }, "--locked", "--offline", "--release", @selection,
-      @arguments,
+      (project.toolchain / "bin/cargo").display(), @command, "--locked", "--offline", "--release", @selection, @arguments,
     ])?
   }
 }
