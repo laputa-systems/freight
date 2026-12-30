@@ -15,7 +15,7 @@ const PROFILE_FIELDS = [
 ]
 
 pure initial(name: Str) -> model.Profile {
-  let development = name == "dev"
+  let development = name != "release"
   model.Profile(
     name:, opt_level: if development { "0" } else { "3" }, lto: "false", codegen_backend: "", codegen_units: 0,
     debuginfo: if development { "2" } else { "none" }, split_debuginfo: "", debug_assertions: development,
@@ -103,8 +103,7 @@ pure joined(lower: Map[Any], upper: Map[Any]) -> Result[Map[Any], Error] {
   both
 }
 
-## The table of the profile `name`, which is `dev` or `release`: the workspace's with the configuration's on top.
-export pure table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map[Any], Error] {
+pure own_table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map[Any], Error] {
   let both = joined(
     tables.table(tables.table(document, "profile")?, name)?, tables.table(tables.table(config, "profile")?, name)?,
   )?
@@ -117,6 +116,15 @@ export pure table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map
     }
   }
   both
+}
+
+## The table of the profile `name`, which is `dev`, `release` or `test`: the workspace's with the configuration's on top. `test` starts from `dev`.
+export pure table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map[Any], Error] {
+  let own = own_table(document, config, name)?
+  return own when name != "test"
+
+  let base = own_table(document, config, "dev")?
+  joined(base, own)
 }
 
 ## The settings of a unit of the package `package` `version`. `on_host` is for units that only run during the build, `unwind` for those that must be able to unwind, and `incremental` is what the environment or the configuration says instead of the profile.

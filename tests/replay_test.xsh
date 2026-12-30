@@ -62,6 +62,10 @@ test compiler_messages_are_shown { |ctx|
   test.ok("never_called" in built.stderr, "the warning is shown")?
   test.ok("no-newline" not in built.stderr, built.stderr)?
   test.ok("\u{1b}" not in built.stderr, "a pipe gets no colour codes")?
+
+  source.write("pub fn broken() -> u32 { \"text\" }\n")
+  let failed = run.capture --text sh @arguments
+  test.ok(! failed.status.ok and "mismatched types" in failed.stderr, failed.stderr)?
 }
 
 test comparison_finds_a_changed_flag_variable_directory_and_missing_run { |ctx|

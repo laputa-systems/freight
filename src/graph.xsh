@@ -15,8 +15,25 @@ export type Settings = {
   config_env: Map[Str],
 }
 
-## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for.
-export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str]}
+## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for. `programs` holds the test programs in the order in which Cargo runs them.
+export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str], programs: List[TestProgram]}
+
+## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`.
+export type TestProgram = {
+  package: Str,
+  kind: Str,
+  target: Str,
+  executable: Str,
+  runner: List[Str],
+  cwd: Str,
+  env: Map[Str],
+  defaults: Map[Str],
+  scripts: List[Str],
+  searched: List[Str],
+  root: Str,
+  library_dirs: List[Str],
+  scratch: Str,
+}
 
 type Names = {hash: Str, dir: Str, task: Str}
 type Closure = {to_link: List[Int], plugins: List[Int]}
@@ -41,16 +58,38 @@ pure for_host(unit: model.BuildUnit) -> Bool {
   is_script(unit) or "proc-macro" in unit.target.kind
 }
 
+pure is_test(unit: model.BuildUnit) -> Bool {
+  unit.mode == "test"
+}
+
+# rustdoc builds and runs these itself, after everything else.
+pure is_doctest(unit: model.BuildUnit) -> Bool {
+  unit.mode == "doctest"
+}
+
+pure is_library(unit: model.BuildUnit) -> Bool {
+  ! any_of(unit.target.kind, ["bin", "example", "test", "custom-build"])
+}
+
+# A test is a program, whatever its target is otherwise.
+pure crate_types(unit: model.BuildUnit) -> List[Str] {
+  if is_test(unit) or is_doctest(unit) { ["bin"] } else { unit.target.crate_types }
+}
+
+pure is_executable(unit: model.BuildUnit) -> Bool {
+  "bin" in unit.target.kind or ("example" in unit.target.kind and unit.target.crate_types == ["bin"])
+}
+
 pure any_of(types: List[Str], wanted: List[Str]) -> Bool {
   true in [crate_type in wanted for crate_type in types]
 }
 
 pure is_linkable(unit: model.BuildUnit) -> Bool {
-  ! is_script(unit) and "bin" not in unit.target.kind and any_of(unit.target.crate_types, LINKABLE)
+  is_library(unit) and any_of(unit.target.crate_types, LINKABLE)
 }
 
 pure needs_objects(unit: model.BuildUnit) -> Bool {
-  false in [crate_type in PIPELINED for crate_type in unit.target.crate_types]
+  false in [crate_type in PIPELINED for crate_type in crate_types(unit)]
 }
 
 ## The unit indices with every dependency before its dependents.
@@ -105,7 +144,7 @@ pure merged_lto(left: Str, right: Str) -> Str {
 }
 
 pure unit_lto(unit: model.BuildUnit, parent: Str) -> Str {
-  let types = unit.target.crate_types
+  let types = crate_types(unit)
   return "object" when for_host(unit)
 
   if ! any_of(types, ["lib", "rlib", "dylib", "proc-macro"]) {
@@ -158,6 +197,7 @@ pure profile_dir(name: Str) -> Result[Str, Error] {
   match name {
     "release" => Ok("release")
     "dev" => Ok("debug")
+    "test" => Ok("debug")
     else => Err(GraphError.Unsupported(f"profile '{name}'"))
   }
 }
@@ -193,7 +233,8 @@ pure unit_names(
       mode: unit.mode,
       platform: unit.platform,
       features: unit.features,
-      profile: unit.profile,
+      # The directory shows it, and what `dev` and `test` compile alike is one unit.
+      profile: {...unit.profile, name: ""},
       lto: modes.get(f"{index}") ?? "",
       rustc: capture.rustc_version,
       rustflags: if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags },
@@ -208,16 +249,18 @@ pure unit_names(
 }
 
 pure file_suffix(unit: model.BuildUnit, hash: Str) -> Str {
-  if is_script(unit) or any_of(unit.target.crate_types, ["bin", "dylib", "cdylib"]) { "" } else { f"-{hash}" }
+  let has_own_name = is_script(unit) or is_executable(unit) or any_of(unit.target.kind, ["dylib", "cdylib"])
+  if has_own_name and ! is_test(unit) { "" } else { f"-{hash}" }
 }
 
 pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
   let name = crate_name(unit.target)
-  let base = f"{names.dir}/out/lib{name}{file_suffix(unit, names.hash)}"
+  let suffix = file_suffix(unit, names.hash)
+  let base = f"{names.dir}/out/lib{name}{suffix}"
   collect {
-    for crate_type in unit.target.crate_types {
+    for crate_type in crate_types(unit) {
       yield match crate_type {
-        "bin" => f"{names.dir}/out/{name}"
+        "bin" => f"{names.dir}/out/{name}{suffix}"
         "lib" => f"{base}.rlib"
         "rlib" => f"{base}.rlib"
         "dylib" => f"{base}.so"
@@ -231,7 +274,7 @@ pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Erro
 }
 
 pure has_metadata(unit: model.BuildUnit) -> Bool {
-  ! is_script(unit) and any_of(unit.target.crate_types, ["lib", "rlib", "dylib"])
+  ! is_script(unit) and any_of(crate_types(unit), ["lib", "rlib", "dylib"])
 }
 
 pure metadata_output(unit: model.BuildUnit, names: Names) -> Str {
@@ -432,6 +475,73 @@ pure linker_for(capture: model.Capture, unit: model.BuildUnit) -> Str {
   capture.linkers.get(if unit.platform == "" { capture.host } else { unit.platform }) ?? ""
 }
 
+# Where a test can write files, below the directory of its platform.
+pure scratch_dir(settings: Settings, unit: model.BuildUnit) -> Str {
+  if unit.platform == "" { f"{settings.target_dir}/tmp" } else { f"{settings.target_dir}/{unit.platform}/tmp" }
+}
+
+# The variables that tell an integration test where the programs of its package are.
+pure program_paths(settings: Settings, package: model.Package, unit: model.BuildUnit) -> Result[Map[Str], Error] {
+  let dir = artifact_dir(settings, unit.platform, unit.profile.name)?
+  {["CARGO_BIN_EXE_" + name]: f"{dir}/{name}" for name in package.bins}
+}
+
+pure runner_for(capture: model.Capture, triple: Str) -> Result[List[Str], Error] {
+  for target in capture.runners.keys() {
+    if target.starts_with("cfg(") {
+      return Err(GraphError.Unsupported(f"configuration target.'{target}'.runner"))
+    }
+  }
+  let none: List[Str] = []
+  let words = capture.runners.get(triple) ?? none
+  if ! words.is_empty() and "/" in words[0] and ! words[0].starts_with("/") {
+    return Err(GraphError.Unsupported(f"the runner {words[0]}, a path that depends on where it is configured"))
+  }
+  words
+}
+
+pure test_programs(
+  capture: model.Capture, settings: Settings, names: Map[Names], closures: Map[Closure],
+) -> Result[List[TestProgram], Error] {
+  let searched = [
+    result_file(names.get(f"{index}")?) for index in range(capture.units.len()) if is_run(capture.units[index])
+  ]
+  collect {
+    for index, unit in capture.units {
+      continue unless is_test(unit)
+
+      let package = package_of(capture, unit)?
+      let own = names.get(f"{index}")?
+      let triple = if unit.platform == "" { capture.host } else { unit.platform }
+      let root = artifact_dir(settings, unit.platform, unit.profile.name)?
+      let shared = [
+        names.get(f"{other}")?.dir + "/out" for other in range(capture.units.len())
+        if capture.units[other].platform == unit.platform and "dylib" in capture.units[other].target.kind
+      ] |> sort()
+      let is_integration = "test" in unit.target.kind
+      let programs = if is_integration { program_paths(settings, package, unit)? } else { {} }
+      yield TestProgram(
+        package: package.name,
+        kind: if is_library(unit) { "lib" } else { unit.target.kind[0] },
+        target: unit.target.name,
+        executable: link_outputs(unit, own)?[0],
+        runner: runner_for(capture, triple)?,
+        cwd: package.root,
+        env: {...base_env({...settings, config_env: {}}, package), ...programs},
+        defaults: settings.config_env,
+        scripts: [
+          result_file(names.get(f"{entry}")?) for entry in closures.get(f"{index}")?.to_link
+          if capture.units[entry].package == unit.package
+        ],
+        searched:,
+        root:,
+        library_dirs: [root, @shared, capture.libdirs.get(triple)?],
+        scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
+      )
+    }
+  }
+}
+
 pure compile_task(
   capture: model.Capture, settings: Settings, index: Int, names: Map[Names], mode: Str, closure: Closure,
   primary: Set[Str], signals: Bool,
@@ -471,20 +581,26 @@ pure compile_task(
     yield f"--edition={unit.target.edition}"
     yield source_argument(capture, package, unit)
     yield @["--error-format=json", "--json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent"]
-    for crate_type in unit.target.crate_types {
-      yield @["--crate-type", crate_type]
+    if ! is_test(unit) {
+      for crate_type in unit.target.crate_types {
+        yield @["--crate-type", crate_type]
+      }
     }
     if has_metadata(unit) {
       yield @["--emit=dep-info,metadata,link", "-Z", "embed-metadata=no"]
     } else {
       yield "--emit=dep-info,link"
     }
-    if "proc-macro" in unit.target.kind or ("dylib" in unit.target.crate_types and unit.package not in primary) {
+    if "proc-macro" in unit.target.kind or ("dylib" in crate_types(unit) and unit.package not in primary) {
       yield @["-C", "prefer-dynamic"]
     }
     yield @profile_words(capture, unit, mode)
     yield @package.lints
     yield @check_words(unit.profile)
+    if is_test(unit) {
+      let target = if is_library(unit) { "lib" } else { f"{unit.target.kind[0]} {unit.target.name}" }
+      yield @if target in package.own_main { ["--cfg", "test"] } else { ["--test"] }
+    }
     for feature in unit.features {
       yield @["--cfg", f"feature=\"{feature}\""]
     }
@@ -525,13 +641,22 @@ pure compile_task(
     }
     yield @root_flags(capture, index)
     yield @if unit.platform == "" { capture.host_rustflags } else { capture.target_rustflags }
+    if is_test(unit) and is_library(unit) {
+      yield "-Adead_code_pub_in_binary"
+    }
     yield "--force-warn=unused_crate_dependencies"
   }
 
   var env = base_env(settings, package)
   env["CARGO_CRATE_NAME"] = name
-  if "bin" in unit.target.kind {
+  if is_executable(unit) {
     env["CARGO_BIN_NAME"] = unit.target.name
+  }
+  if "test" in unit.target.kind {
+    env["CARGO_TARGET_TMPDIR"] = scratch_dir(settings, unit)
+    for entry in program_paths(settings, package, unit)? {
+      env[entry.key] = entry.value
+    }
   }
   for dependency in unit.dependencies {
     if is_run(units[dependency.index]) {
@@ -541,11 +666,14 @@ pure compile_task(
 
   let linked = link_outputs(unit, own)?
   let dir = artifact_dir(settings, unit.platform, unit.profile.name)?
-  let uplift = if "bin" in unit.target.kind {
-    [launch.Uplift(from: linked[0], to: f"{dir}/{unit.target.name}")]
+  let into = if "example" in unit.target.kind { f"{dir}/examples" } else { dir }
+  let uplift = if is_test(unit) {
+    []
+  } else if is_executable(unit) {
+    [launch.Uplift(from: linked[0], to: f"{into}/{unit.target.name}")]
   } else if index in capture.roots or "dylib" in unit.target.crate_types {
     [
-      launch.Uplift(from: file, to: f"{dir}/{Path(file).name().replace(suffix, with: "")}")
+      launch.Uplift(from: file, to: f"{into}/{Path(file).name().replace(suffix, with: "")}")
       for file in linked if ! file.ends_with(".rlib")
     ]
   } else {
@@ -556,7 +684,13 @@ pure compile_task(
     if "bin" in unit.target.kind {
       yield @["bin", f"bin={unit.target.name}"]
     }
-    if "cdylib" in unit.target.crate_types {
+    if "test" in unit.target.kind {
+      yield "test"
+    }
+    if "example" in unit.target.kind and is_executable(unit) {
+      yield "example"
+    }
+    if "cdylib" in unit.target.kind and ! is_test(unit) {
       yield "cdylib"
     }
   }
@@ -574,7 +708,7 @@ pure compile_task(
     ],
     plugins: [result_file(names.get(f"{entry}")?) for entry in closure.plugins],
     link_for:,
-    pass_libraries: ! ("bin" in unit.target.kind and package.has_lib) and ! is_script(unit),
+    pass_libraries: (is_library(unit) or ! package.has_lib) and ! is_script(unit),
     depfile:,
     uplift:,
     early_signal: if signals { make.early_signal(stamp).display() } else { "" },
@@ -727,6 +861,8 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
   let signalling = set.from([name for entry in early for name in entry.value])
   let tasks: List[make.MakeTask] = collect {
     for index, unit in capture.units {
+      continue when is_doctest(unit)
+
       let closure = closures.get(f"{index}")?
       yield if is_run(unit) {
         script_task(capture, settings, index, names, closure)?
@@ -738,8 +874,8 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
   }
   let asked: List[Str] = collect {
     for index, unit in capture.units {
-      yield names.get(f"{index}")?.hash when unit.package in primary and ! is_run(unit)
+      yield names.get(f"{index}")?.hash when unit.package in primary and ! is_run(unit) and ! is_doctest(unit)
     }
   }
-  Plan(tasks:, early:, primary: asked)
+  Plan(tasks:, early:, primary: asked, programs: test_programs(capture, settings, names, closures)?)
 }

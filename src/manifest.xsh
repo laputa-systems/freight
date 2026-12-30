@@ -21,8 +21,13 @@ export type Requirement = {
   features: List[Str],
 }
 
-## A target and the features without which Cargo leaves it out.
-export type CrateTarget = {target: model.Target, required_features: List[Str]}
+## A target and the features without which Cargo leaves it out. `test` and `doctest` say whether `cargo test` tests it.
+export type CrateTarget = {
+  target: model.Target,
+  required_features: List[Str],
+  test: Bool,
+  doctest: Bool,
+}
 
 ## A package's manifest. `features` includes the features that optional dependencies imply.
 export type Manifest = {
@@ -55,6 +60,8 @@ const PACKAGE_FIELDS = [
   "include", "publish", "metadata", "default-run", "autolib", "autobins", "autoexamples", "autotests", "autobenches",
   "resolver",
 ]
+# The crate types whose documentation rustdoc can test.
+const DOCTESTABLE = ["lib", "rlib", "proc-macro"]
 const TARGET_FIELDS = [
   "name", "path", "test", "doctest", "bench", "doc", "harness", "required-features", "crate-type", "proc-macro",
   "doc-scrape-examples",
@@ -71,32 +78,44 @@ const DEPENDENCY_TABLES = ["dependencies", "build-dependencies", "dev-dependenci
 const EDITIONS = ["2015", "2018", "2021", "2024"]
 const README_FILES = ["README.md", "README.txt", "README"]
 
-## A binary that Cargo finds by its file name.
+## A target that Cargo finds by its file name.
 export type Found = {name: Str, path: Str}
 
 ## What a package's directory says about its targets. `readme` is empty without a readme file.
-export type Layout = {library: Bool, main: Bool, script: Bool, readme: Str, programs: List[Found]}
+export type Layout = {
+  library: Bool,
+  main: Bool,
+  script: Bool,
+  readme: Str,
+  programs: List[Found],
+  examples: List[Found],
+  tests: List[Found],
+}
 
-## Look at the package in `root`. Nothing else about its files matters to a plan.
-export proc layout(root: Path) -> Result[Layout, Error] {
-  let dir = root / "src/bin"
-  let programs: List[Found] = collect {
-    if dir.exists()? {
-      for entry in fs.children(dir, ordered: true)? {
+proc found_in(root: Path, dir: Str) -> Result[List[Found], Error] {
+  collect {
+    if (root / dir).exists()? {
+      for entry in fs.children(root / dir, ordered: true)? {
         continue when entry.name.starts_with(".")
 
         if entry.kind == "dir" {
-          yield Found(name: entry.name, path: f"src/bin/{entry.name}/main.rs") when (entry.path / "main.rs").exists()?
+          yield Found(name: entry.name, path: f"{dir}/{entry.name}/main.rs") when (entry.path / "main.rs").exists()?
         } else if entry.name.ends_with(".rs") {
-          yield Found(name: entry.name.byte_slice(0, entry.name.byte_len() - 3), path: f"src/bin/{entry.name}")
+          yield Found(name: entry.name.byte_slice(0, entry.name.byte_len() - 3), path: f"{dir}/{entry.name}")
         }
       }
     }
   }
+}
+
+## Look at the package in `root`. Nothing else about its files matters to a plan. Nobody tests a package from a registry, so its tests and examples are left out.
+export proc layout(root: Path, from_registry: Bool = false) -> Result[Layout, Error] {
   let readmes = [name for name in README_FILES if (root / name).exists()?]
   Layout(
     library: (root / "src/lib.rs").exists()?, main: (root / "src/main.rs").exists()?,
-    script: (root / "build.rs").exists()?, readme: if readmes.is_empty() { "" } else { readmes[0] }, programs:,
+    script: (root / "build.rs").exists()?, readme: if readmes.is_empty() { "" } else { readmes[0] },
+    programs: found_in(root, "src/bin")?, examples: if from_registry { [] } else { found_in(root, "examples")? },
+    tests: if from_registry { [] } else { found_in(root, "tests")? },
   )
 }
 
@@ -303,50 +322,93 @@ pure library(
         kind: crate_types, crate_types:, name:, src_path: (root / Path(path).normalize()).display(), edition:,
       ),
       required_features: [],
+      test: tables.flag(table, "test", true)?,
+      doctest: tables.flag(table, "doctest", true)? and true in [name in DOCTESTABLE for name in crate_types],
     ),
   ]
 }
 
-type Program = {name: Str, path: Str, required_features: List[Str]}
+type Program = {
+  name: Str,
+  path: Str,
+  crate_types: List[Str],
+  required_features: List[Str],
+  test: Bool,
+}
 
+# The targets of the kind `kind`, which is also the name of their tables: those that the manifest lists and those among `found` that it leaves to Cargo.
 pure programs(
-  manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str,
+  manifest: Map[Any], package: Map[Any], root: Path, kind: Str, found: List[Found], edition: Str, what: Str,
 ) -> Result[List[CrateTarget], Error] {
-  let main = if files.main { [Found(name: tables.text(package, "name")?, path: "src/main.rs")] } else { [] }
-  let found = [Program(name: item.name, path: item.path, required_features: []) for item in main.extend(files.programs)]
+  let auto = f"auto{kind}s"
+  let tested = kind != "example"
   var chosen: List[Program] = []
-  var complete = ! tables.flag(package, "autobins", true)?
-  for value in (manifest.get("bin") ?? []).require(List[Any])? {
+  var complete = ! tables.flag(package, auto, true)?
+  for value in (manifest.get(kind) ?? []).require(List[Any])? {
     let table = value.require(Map[Any])?
-    tables.only(table, TARGET_FIELDS, f"a binary of {what}")?
+    tables.only(table, TARGET_FIELDS, f"a target in {kind} of {what}")?
     let name = tables.text(table, "name")?
+    if kind == "test" and "crate-type" in table {
+      return Err(tables.PlanError.Malformed(f"the test {name} of {what} has a crate type"))
+    }
     var path = tables.text(table, "path")?
     if path == "" {
       let candidates = [item.path for item in found if item.name == name]
       if candidates.len() != 1 {
-        return Err(tables.PlanError.Malformed(f"the binary {name} of {what} needs a path"))
+        return Err(tables.PlanError.Malformed(f"the {kind} {name} of {what} needs a path"))
       }
       path = candidates[0]
       complete = false
     }
-    chosen += [Program(name:, path:, required_features: tables.words(table, "required-features")?)]
+    chosen += [
+      Program(
+        name:, path:,
+        crate_types: if kind == "example" and "crate-type" in table { tables.words(table, "crate-type")? } else { ["bin"] },
+        required_features: tables.words(table, "required-features")?,
+        test: tables.flag(table, "test", tested)?,
+      ),
+    ]
   }
-  if tables.flag(package, "autobins", ! ("bin" in manifest) or edition != "2015")? {
+  if tables.flag(package, auto, ! (kind in manifest) or edition != "2015")? {
     let names = [item.name for item in chosen]
     let paths = [item.path for item in chosen]
-    chosen = chosen.extend([item for item in found if item.name not in names and item.path not in paths])
+    chosen += [
+      Program(name: item.name, path: item.path, crate_types: ["bin"], required_features: [], test: tested)
+      for item in found
+      if item.name not in names and item.path not in paths
+    ]
   }
-  # Cargo sorts binaries by name unless the manifest says everything about them.
+  # Cargo sorts them by name unless the manifest says everything about them.
   let ordered = if complete { chosen } else { chosen |> sort-by .name }
   [
     CrateTarget(
       target: model.Target(
-        kind: ["bin"], crate_types: ["bin"], name: item.name, src_path: (root / Path(item.path).normalize()).display(),
-        edition:,
+        kind: [kind], crate_types: item.crate_types, name: item.name,
+        src_path: (root / Path(item.path).normalize()).display(), edition:,
       ),
       required_features: item.required_features,
+      test: item.test,
+      doctest: false,
     )
     for item in ordered
+  ]
+}
+
+pure all_programs(
+  manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str, from_registry: Bool,
+) -> Result[List[CrateTarget], Error] {
+  let main = if files.main { [Found(name: tables.text(package, "name")?, path: "src/main.rs")] } else { [] }
+  let bins = programs(manifest, package, root, "bin", main.extend(files.programs), edition, what)?
+  return bins when from_registry
+
+  for value in (manifest.get("bench") ?? []).require(List[Any])? {
+    if tables.flag(value.require(Map[Any])?, "test", false)? {
+      return Err(tables.unsupported(f"'test' in a benchmark of {what}"))
+    }
+  }
+  [
+    @bins, @programs(manifest, package, root, "example", files.examples, edition, what)?,
+    @programs(manifest, package, root, "test", files.tests, edition, what)?,
   ]
 }
 
@@ -366,6 +428,8 @@ pure build_script(package: Map[Any], root: Path, files: Layout, edition: Str) ->
         src_path: (root / Path(path).normalize()).display(), edition:,
       ),
       required_features: [],
+      test: false,
+      doctest: false,
     ),
   ]
 }
@@ -399,7 +463,8 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
   let wanted = requirements(document, root, edition, shared, what)?
   let features = feature_table(document, wanted)?
   let targets = [
-    @library(document, package, root, files, edition, what)?, @programs(document, package, root, files, edition, what)?,
+    @library(document, package, root, files, edition, what)?,
+    @all_programs(document, package, root, files, edition, what, source != "")?,
     @build_script(package, root, files, edition)?,
   ]
   if targets.is_empty() or targets[0].target.kind == ["custom-build"] {

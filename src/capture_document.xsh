@@ -43,6 +43,7 @@ export type Compiler = {
   requested_target: Str,
   target: Str,
   linkers: Map[Str],
+  runners: Map[List[Str]],
   target_rustflags: List[Str],
   config_env: Map[model.ConfigEnv],
   split_debuginfo: Map[List[Str]],
@@ -116,6 +117,24 @@ pure version_parts(version: Str) -> Map[Str] {
   }
 }
 
+# `harness` is the one key of a target that neither the unit graph nor `cargo metadata` shows.
+proc targets_with_main(manifest: Path) -> Result[List[Str], Error] {
+  let own = toml.read(manifest)?.require(Map[Any])?
+  collect {
+    let library = (own.get("lib") ?? {}).require(Map[Any])?
+    if ! (library.get("harness") ?? true).require(Bool)? {
+      yield "lib"
+    }
+    for kind in ["bin", "example", "test"] {
+      for table in (own.get(kind) ?? []).require(List[Map[Any]])? {
+        if ! (table.get("harness") ?? true).require(Bool)? {
+          yield f"{kind} {table.get("name")?.require(Str)?}"
+        }
+      }
+    }
+  }
+}
+
 proc package_record(raw: PackageDetails, workspace_root: Path) -> Result[model.Package, Error] {
   let manifest = Path(raw.manifest_path)
   let root = manifest.parent()
@@ -144,6 +163,7 @@ proc package_record(raw: PackageDetails, workspace_root: Path) -> Result[model.P
     has_lib: true in [kind in library_kinds for kind in kinds],
     has_build_script: "custom-build" in kinds,
     bins: [target.name for target in raw.targets if "bin" in target.kind],
+    own_main: if local { targets_with_main(manifest)? } else { [] },
   )
 }
 
@@ -154,10 +174,11 @@ pure flag_words(value: Any) -> Result[List[Str], Error] {
   }
 }
 
-type TargetSettings = {linkers: Map[Str], rustflags: Map[List[Str]]}
+type TargetSettings = {linkers: Map[Str], runners: Map[List[Str]], rustflags: Map[List[Str]]}
 
 pure target_settings(config: Map[Any]) -> Result[TargetSettings, Error] {
   var linkers: Map[Str] = {}
+  var runners: Map[List[Str]] = {}
   var rustflags: Map[List[Str]] = {}
   for entry in (config.get("target") ?? {}).require(Map[Any])? {
     let table = entry.value.require(Map[Any])?
@@ -172,11 +193,14 @@ pure target_settings(config: Map[Any]) -> Result[TargetSettings, Error] {
     if "linker" in table {
       linkers[entry.key] = table.get("linker")?.require(Str)?
     }
+    if "runner" in table {
+      runners[entry.key] = flag_words(table.get("runner")?)?
+    }
     if "rustflags" in table {
       rustflags[entry.key] = flag_words(table.get("rustflags")?)?
     }
   }
-  {linkers, rustflags}
+  {linkers, runners, rustflags}
 }
 
 proc config_env(config: Map[Any]) [error] -> Result[Map[model.ConfigEnv], Error] {
@@ -243,7 +267,7 @@ export proc compiler(
     rejected[triple] = probe.stderr
   }
   Compiler(
-    toolchain: toolchain.display(), version:, host:, requested_target: requested, target:, linkers: settings.linkers,
+    toolchain: toolchain.display(), version:, host:, requested_target: requested, target:, linkers: settings.linkers, runners: settings.runners,
     target_rustflags:, config_env: config_env(config)?, split_debuginfo:, cfgs:, libdirs:, rejected:,
   )
 }
@@ -286,6 +310,7 @@ export proc document(
     requested_target: tools.requested_target,
     workspace_root: workspace_root.display(),
     linkers: tools.linkers,
+    runners: tools.runners,
     host_rustflags: if tools.requested_target == "" { tools.target_rustflags } else { [] },
     target_rustflags: tools.target_rustflags,
     root_flags:,

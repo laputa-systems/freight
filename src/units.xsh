@@ -7,10 +7,14 @@ use profiles
 use tables
 use workspace
 
-## What a build is for. `bins` names the only targets to build when it is not empty. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them.
+## The targets to build in the selected packages. When all are empty or false, it is what Cargo builds by default.
+export type Filter = {lib: Bool, all_bins: Bool, bins: List[Str], all_tests: Bool, tests: List[Str]}
+
+## What a build is for. `testing` is for what `cargo test` builds. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them.
 export type Goal = {
   selected: List[Str],
-  bins: List[Str],
+  only: Filter,
+  testing: Bool,
   profile: Str,
   profile_table: Map[Any],
   incremental: Bool?,
@@ -36,7 +40,8 @@ type Node = {
 # What a unit is built for: Cargo hands this from a unit to its dependencies.
 type Purpose = {on_host: Bool, host_features: Bool, unwind: Bool}
 
-type Link = {to: Node, purpose: Purpose, extern_name: Str, dependency: Str}
+# `dev` is for a dependency that only tests and examples have.
+type Link = {to: Node, purpose: Purpose, extern_name: Str, dependency: Str, dev: Bool}
 
 type Known = {space: workspace.Workspace, activated: features.Activated, goal: Goal}
 
@@ -48,10 +53,12 @@ type Place = {to: Int, extern_name: Str}
 type Final = {order: Str, node: Node, links: List[Place], linked_debuginfo: Bool}
 
 const TYPE_ORDER = ["bin", "lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"]
+const KIND_ORDER = ["bin", "test", "example", "custom-build"]
+const MODE_ORDER = ["test", "build", "doctest", "run-custom-build"]
 const LINKABLE = ["lib", "rlib", "dylib", "proc-macro"]
 
 pure is_library(target: model.Target) -> Bool {
-  target.kind != ["bin"] and target.kind != ["custom-build"]
+  target.kind[0] not in KIND_ORDER
 }
 
 pure is_linkable(target: model.Target) -> Bool {
@@ -62,8 +69,8 @@ pure runs_on_host(target: model.Target) -> Bool {
   target.kind in [["proc-macro"], ["custom-build"]]
 }
 
-pure type_place(name: Str) -> Str {
-  for index, known in TYPE_ORDER {
+pure place(name: Str, order: List[Str]) -> Str {
+  for index, known in order {
     return f"{index}" when known == name
   }
   f"9{name}"
@@ -72,16 +79,16 @@ pure type_place(name: Str) -> Str {
 pure node_key(known: Known, node: Node) -> Result[Str, Error] {
   let target = node.target
   let kind = if is_library(target) {
-    "0" + [type_place(name) for name in target.crate_types].join("\t")
-  } else if target.kind == ["bin"] {
-    "1"
+    "0" + [place(name, TYPE_ORDER) for name in target.crate_types].join("\t")
   } else {
-    "2"
+    # Cargo puts the examples that are libraries before those that are programs.
+    let types = if target.crate_types == ["bin"] { "9" } else { [place(name, TYPE_ORDER) for name in target.crate_types].join("\t") }
+    "1" + place(target.kind[0], KIND_ORDER) + types
   }
   [
     known.space.packages.get(node.package)?.order, kind, target.name, target.src_path,
     profiles.sort_key(node.settings.profile)?, if node.on_host { "0" } else { "1" },
-    if node.mode == "build" { "0" } else { "1" }, node.features.join("\t"),
+    place(node.mode, MODE_ORDER), node.features.join("\t"),
   ].join("\n")
 }
 
@@ -102,7 +109,7 @@ pure settings_for(known: Known, package: workspace.Package, purpose: Purpose) ->
 }
 
 pure library_link(
-  known: Known, from: Node, purpose: Purpose, to: workspace.Package, target: model.Target, names: List[Str],
+  known: Known, from: Node, purpose: Purpose, to: workspace.Package, target: model.Target, names: List[Str], dev: Bool,
 ) -> Result[Link, Error] {
   let for_host = runs_on_host(target)
   let next = Purpose(
@@ -116,7 +123,21 @@ pure library_link(
     return Err(tables.PlanError.Malformed(f"{from.package} gives {to.id} the names {given.join(" and ")}"))
   }
   let built = node(known, to, target, settings_for(known, to, next)?, from.on_host or for_host, "build", next.host_features)?
-  Link(to: built, purpose: next, extern_name: given[0], dependency: names[0])
+  Link(to: built, purpose: next, extern_name: given[0], dependency: names[0], dev:)
+}
+
+# The programs of a package that its integration tests can start.
+pure program_links(known: Known, from: Node, package: workspace.Package) -> Result[List[Link], Error] {
+  let purpose = Purpose(on_host: false, host_features: false, unwind: false)
+  let usable = available(known, package, false)?
+  [
+    Link(
+      to: node(known, package, item.target, settings_for(known, package, purpose)?, from.on_host, "build", false)?,
+      purpose:, extern_name: item.target.name.replace("-", with: "_"), dependency: "", dev: false,
+    )
+    for item in package.manifest.targets
+    if item.target.kind == ["bin"] and missing(item, usable).is_empty()
+  ]
 }
 
 pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], Error] {
@@ -128,13 +149,16 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
       known, package, from.target, settings_for(known, package, for_script)?, true, "build", purpose.host_features,
     )?
     return Ok([
-      Link(to: built, purpose: for_script, extern_name: from.target.name.replace("-", with: "_"), dependency: ""),
+      Link(to: built, purpose: for_script, extern_name: from.target.name.replace("-", with: "_"), dependency: "", dev: false),
     ])
   }
   let is_script = from.target.kind == ["custom-build"]
+  let testing = from.mode in ["test", "doctest"] or from.target.kind == ["example"]
   var wanted: Map[Str] = {}
+  var only_dev: Map[Bool] = {}
   for edge in package.edges {
-    continue when (edge.requirement.kind == manifest.Build) != is_script
+    let dev = edge.requirement.kind == manifest.Dev
+    continue when (edge.requirement.kind == manifest.Build) != is_script or (dev and ! testing)
     continue when ! (if from.on_host { edge.on_host } else { edge.on_target })
 
     if edge.requirement.optional {
@@ -142,6 +166,7 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
       continue when key not in known.activated.dependencies
     }
     wanted[known.space.packages.get(edge.to)?.order] = edge.to
+    only_dev[edge.to] = dev and (only_dev.get(edge.to) ?? true)
   }
   var links: List[Link] = []
   for id in wanted.values() {
@@ -149,7 +174,7 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
     let libraries = [item.target for item in to.manifest.targets if is_library(item.target)]
     continue when libraries.is_empty()
 
-    links += [library_link(known, from, purpose, to, libraries[0], package.names.get(id)?)?]
+    links += [library_link(known, from, purpose, to, libraries[0], package.names.get(id)?, only_dev.get(id)?)?]
   }
   return links when is_script
 
@@ -158,21 +183,23 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
       known, package, script, profiles.for_running(from.settings), from.on_host, "run-custom-build",
       purpose.host_features,
     )?
-    links += [Link(to: ran, purpose: for_script, extern_name: script.name.replace("-", with: "_"), dependency: "")]
+    links += [Link(to: ran, purpose: for_script, extern_name: script.name.replace("-", with: "_"), dependency: "", dev: false)]
   }
-  if from.target.kind == ["bin"] {
+  if ! is_library(from.target) or from.mode == "doctest" {
     let own = [item.target for item in package.manifest.targets if is_linkable(item.target)]
     if ! own.is_empty() {
-      links += [library_link(known, from, purpose, package, own[0], [""])?]
+      links += [library_link(known, from, purpose, package, own[0], [""], false)?]
     }
   }
-  links
+  if from.target.kind == ["test"] { links.extend(program_links(known, from, package)?) } else { links }
 }
 
 # The features that a target's `required-features` can name: the package's own, and NAME/FEATURE for its dependencies.
-pure available(known: Known, package: workspace.Package) -> Result[List[Str], Error] {
+pure available(known: Known, package: workspace.Package, dev: Bool) -> Result[List[Str], Error] {
   var names = known.activated.features.get(features.place(package.id, false)) ?? []
   for edge in package.edges {
+    continue when edge.requirement.kind == manifest.Dev and ! dev
+
     let on_host = edge.requirement.kind == manifest.Build or features.is_macro(known.space.packages.get(edge.to)?)
     let theirs = known.activated.features.get(features.place(edge.to, on_host)) ?? []
     names += [f"{edge.requirement.name}/{name}" for name in theirs]
@@ -180,33 +207,66 @@ pure available(known: Known, package: workspace.Package) -> Result[List[Str], Er
   names
 }
 
+pure missing(item: manifest.CrateTarget, usable: List[Str]) -> List[Str] {
+  [name for name in item.required_features if name not in usable]
+}
+
+pure is_named(item: manifest.CrateTarget, only: Filter) -> Bool {
+  (item.target.kind == ["bin"] and item.target.name in only.bins)
+    or (item.target.kind == ["test"] and item.target.name in only.tests)
+}
+
+# The modes in which the build was asked for a target.
+pure modes(item: manifest.CrateTarget, goal: Goal) -> List[Str] {
+  let {only, testing, ..} = goal
+  let {kind, ..} = item.target
+  let mode = if testing { "test" } else { "build" }
+  if only != Filter(lib: false, all_bins: false, bins: [], all_tests: false, tests: []) {
+    let wanted = is_named(item, only)
+      or (only.lib and is_library(item.target))
+      or (only.all_bins and kind == ["bin"])
+      or (only.all_tests and item.test)
+    return if wanted { [mode] } else { [] }
+  }
+  if ! testing {
+    return if is_library(item.target) or kind == ["bin"] { ["build"] } else { [] }
+  }
+  # Cargo builds the examples as well, to see that they compile.
+  let tested = if item.test { ["test"] } else if kind == ["example"] { ["build"] } else { [] }
+  if item.doctest { tested.push("doctest") } else { tested }
+}
+
 pure asked_for(known: Known) -> Result[List[Node], Error] {
-  let bins = known.goal.bins
-  var absent = bins
+  let {only, testing, ..} = known.goal
+  var absent = [f"--bin {name}" for name in only.bins].extend([f"--test {name}" for name in only.tests])
+  if only.lib {
+    absent += ["--lib"]
+  }
   var found: Map[Node] = {}
   for id in known.goal.selected {
     let package = known.space.packages.get(id)?
-    let usable = available(known, package)?
+    let usable = available(known, package, testing)?
     for item in package.manifest.targets {
-      if ! bins.is_empty() {
-        continue when item.target.kind != ["bin"] or item.target.name not in bins
-
-        absent = [name for name in absent if name != item.target.name]
+      let {kind, name, ..} = item.target
+      let argument = if is_library(item.target) { "--lib" } else { f"--{kind[0]} {name}" }
+      absent = [other for other in absent if other != argument]
+      let needs = missing(item, usable)
+      if ! needs.is_empty() and is_named(item, only) {
+        return Err(tables.PlanError.Malformed(f"{argument} needs the features {needs.join(", ")}"))
       }
-      let missing = [name for name in item.required_features if name not in usable]
-      if ! missing.is_empty() and ! bins.is_empty() {
-        return Err(tables.PlanError.Malformed(f"--bin {item.target.name} needs the features {missing.join(", ")}"))
-      }
-      continue when item.target.kind == ["custom-build"] or ! missing.is_empty()
+      continue when ! needs.is_empty()
 
-      let is_macro = item.target.kind == ["proc-macro"]
-      let settings = settings_for(known, package, {on_host: false, host_features: is_macro, unwind: is_macro})?
-      let made = node(known, package, item.target, settings, is_macro, "build", is_macro)?
-      found[made.key] = made
+      let is_macro = kind == ["proc-macro"]
+      let purpose = Purpose(on_host: false, host_features: is_macro, unwind: is_macro or testing)
+      let settings = settings_for(known, package, purpose)?
+      for mode in modes(item, known.goal) {
+        let made = node(known, package, item.target, settings, is_macro, mode, is_macro)?
+        found[made.key] = made
+      }
     }
   }
   if ! absent.is_empty() {
-    return Err(tables.PlanError.Malformed(f"--bin {absent[0]}, which no selected package has"))
+    return Err(tables.PlanError.Malformed(f"{absent[0]}, which no selected package has"))
   }
   found.values()
 }
@@ -220,7 +280,8 @@ pure graph(known: Known, roots: List[Node]) -> Result[Map[List[Link]], Error] {
   var links: Map[List[Link]] = {}
   for root in roots {
     let is_macro = root.target.kind == ["proc-macro"]
-    var pending = [Visit(node: root, purpose: {on_host: is_macro, host_features: is_macro, unwind: is_macro}, leaving: false)]
+    let purpose = Purpose(on_host: is_macro, host_features: is_macro, unwind: is_macro or known.goal.testing)
+    var pending = [Visit(node: root, purpose:, leaving: false)]
     while ! pending.is_empty() {
       let now = pending[pending.len() - 1]
       pending = pending[..pending.len() - 1]
@@ -251,7 +312,7 @@ pure with_metadata(known: Known, links: Map[List[Link]]) -> Result[Map[List[Link
       continue when script.to.mode != "run-custom-build"
 
       for other in siblings {
-        continue when other.to.package == script.to.package or ! is_linkable(other.to.target)
+        continue when other.dev or other.to.package == script.to.package or ! is_linkable(other.to.target)
 
         let package = known.space.packages.get(other.to.package)?
         continue when package.manifest.links == ""

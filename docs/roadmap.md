@@ -121,7 +121,7 @@ Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a
 
 ### XSH as it is
 
-XSH took `fz` from a git source, which the planner refuses, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)). No workspace that Freight builds needs a git source now.
+XSH took `fz` from a git source, which the planner refuses, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)). Of the five qualification workspaces only Tinyland still needs git sources (FRT-14).
 
 On 2026-12-25 twelve plans of the unchanged master `ba7e3f2ce` were compared with Cargo's on nightly-2026-11-09, and all were equal: release and dev, with and without `--workspace`, for x86-64 and AArch64 musl, with all features on, and for `xsht` alone. They have 256 to 296 units.
 
@@ -283,7 +283,19 @@ Each phase works end to end on a real workspace before the next one depends on i
 | T4 | FRT-12 | Doctests, `--affected`, faster execution | Doctest outcomes equal Cargo's, and `--affected` never skips a package that a change can reach |
 | T5 | FRT-13 | The fleet's test jobs on Freight | Each repository's Cargo test and nextest path is removed once its replacement passes |
 
-T0 extends the planner of phase 1 and can start now. T1 needs a supervised process group in Buildlib or XSH, so find out what exists before adding one.
+**T0 on 2026-12-30:** four of the five workspaces are done. `freight.xsh --tests` builds and lists the test programs; the `freight test` command comes with T1. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
+
+| Workspace | Compared |
+| --- | --- |
+| Crabc | `--workspace` (728 units), also as a release build for x86-64 musl |
+| Forge | `--workspace` (281 units) and `-p forge --test targets` |
+| Kache | `--workspace` (265 units) |
+| XSH | `--workspace` |
+| Tinyland | Not possible yet: it takes `img` and `kbvm` from git (FRT-14) |
+
+`fixtures/testing` keeps this in the test suite, also after an edit to a dev-dependency, a feature and a profile, and compares each compiler run and each program's working directory and environment with Cargo's. Kache's 104 test programs were built under a tracer in 110 s with six jobs and no `cargo` among the started programs.
+
+T1 needs a supervised process group in Buildlib or XSH, so find out what exists before adding one.
 
 T2 keeps discovery by the digest of the executable and the environment that listing can read, and timings in a local SQLite file. Order: tests that failed last time, then those of changed packages, then the longest. Shards are balanced by predicted time, and a run without history still works.
 

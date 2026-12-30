@@ -212,9 +212,9 @@ pure candidates(
   }
 }
 
-## Read the workspace in `root`. `locked` is its lockfile `unpacked` the directory of each package that has a checksum, by that checksum, and `registries` the index of each registry that the configuration names.
+## Read the workspace in `root`. `locked` is its lockfile `unpacked` the directory of each package that has a checksum, by that checksum, and `registries` the index of each registry that the configuration names. With `testing`, the members have their dev-dependencies.
 export proc read(
-  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], registries: Map[Str], on: Platforms,
+  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], registries: Map[Str], on: Platforms, testing: Bool,
 ) -> Result[Workspace, Error] {
   let document = toml.read(root / "Cargo.toml")?.require(Map[Any])?
   let shared = manifest.Shared(root:, workspace: tables.table(document, "workspace")?, registries:)
@@ -301,7 +301,7 @@ export proc read(
     } else {
       let dir = unpacked.get(item.checksum)?
       let unshared = manifest.Shared(root: dir, workspace: {}, registries: {})
-      let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, manifest.layout(dir)?, item.source, unshared)?
+      let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, manifest.layout(dir, from_registry: true)?, item.source, unshared)?
       {...read, details: {...read.details, id: id}}
     }
     if own.name != item.name or own.version != item.version {
@@ -328,7 +328,7 @@ export proc read(
       let name = if wanted.renamed { wanted.name.replace("-", with: "_") } else { "" }
       claimed = claimed.add(to)
       names = names.push(ids.get(to)?, name)
-      continue when wanted.kind == manifest.Dev
+      continue when wanted.kind == manifest.Dev and ! (testing and member)
 
       for triple in [on.host, on.target] {
         let condition = f"{triple} {wanted.platform}"

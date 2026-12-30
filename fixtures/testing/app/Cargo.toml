@@ -1,0 +1,47 @@
+[package]
+name = "app"
+version = "0.3.1"
+edition = "2024"
+
+[features]
+extra = []
+
+[[bin]]
+name = "app"
+path = "src/main.rs"
+
+[[bin]]
+name = "needs-extra"
+path = "src/extra.rs"
+required-features = ["extra"]
+
+[[bin]]
+name = "untested-tool"
+path = "src/tool.rs"
+test = false
+
+[[test]]
+name = "own-loop"
+path = "tests/own_loop.rs"
+harness = false
+
+[[test]]
+name = "with-extra"
+path = "tests/with_extra.rs"
+required-features = ["extra"]
+
+[[example]]
+name = "archive"
+path = "examples/archive.rs"
+crate-type = ["staticlib"]
+
+[[example]]
+name = "tested-example"
+path = "examples/tested.rs"
+test = true
+
+[dependencies]
+answer-macro = { path = "../answer-macro" }
+
+[dev-dependencies]
+helper = { path = "../helper", features = ["loud"] }

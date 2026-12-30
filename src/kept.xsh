@@ -26,6 +26,7 @@ export type Kept = {
   tasks: List[SavedTask],
   early: Map[List[Str]],
   primary: List[Str],
+  programs: List[graph.TestProgram],
 }
 
 ## The form of a task that can be kept.
@@ -59,7 +60,7 @@ pure restored(task: SavedTask) -> make.MakeTask {
 
 ## The plan that was kept.
 export pure plan(kept: Kept) -> graph.Plan {
-  graph.Plan(tasks: [restored(task) for task in kept.tasks], early: kept.early, primary: kept.primary)
+  graph.Plan(tasks: [restored(task) for task in kept.tasks], early: kept.early, primary: kept.primary, programs: kept.programs)
 }
 
 proc read(store: Path, key: Str) -> Result[Kept?, Error] {

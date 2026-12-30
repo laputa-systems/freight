@@ -55,9 +55,11 @@ pure arrival(package: Str, on_host: Bool) -> Step {
   Step(package:, on_host:, kind: Arrival, dependency: "", feature: "", weak: false)
 }
 
-pure edges_of(package: workspace.Package, on_host: Bool) -> List[workspace.Edge] {
+# What only the tests of a package need counts when the package itself is asked for, not when it is a dependency.
+pure edges_of(package: workspace.Package, on_host: Bool, asked_for: Bool) -> List[workspace.Edge] {
   [
     edge for edge in package.edges
+    if asked_for or edge.requirement.kind != manifest.Dev
     if if on_host or edge.requirement.kind == manifest.Build { edge.on_host } else { edge.on_target }
   ]
 }
@@ -138,7 +140,7 @@ export pure resolve(space: workspace.Workspace, selected: List[Str], request: Re
       }
       dependencies[key] = true
     }
-    for edge in edges_of(package, now.on_host) {
+    for edge in edges_of(package, now.on_host, now.package in selected) {
       let to = space.packages.get(edge.to)?
       let on_host = now.on_host or edge.requirement.kind == manifest.Build or is_macro(to)
       if now.kind == Arrival {

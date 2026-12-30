@@ -1,0 +1,13 @@
+[workspace]
+members = ["app", "helper", "answer-macro", "own-main"]
+resolver = "3"
+
+[profile.dev]
+panic = "abort"
+incremental = false
+
+[profile.test]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
