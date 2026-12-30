@@ -170,6 +170,19 @@ rg 'execve\("[^"]*/rustc".*--crate-name' "$TRACE" | rg -v '"___"' | wc -l
 
 For Freight, replace the command after `sh -ec` with `for package in kache kache-e2e; do sh "$FREIGHT/bootstrap/buildlib-tasks" "$FREIGHT/src/freight.xsh" "$TOOLCHAIN" "$PWD" "$TARGET" --jobs 4 --crates "$CRATES" -- --release -p "$package"; done`. The count includes helper compiles and excludes target probes named `___`. Restore the snapshot again and use `/usr/bin/time -v` in place of `strace` to measure CPU without tracing overhead.
 
+**2026-12-30. Three replays of one Kache tree show no consistent difference.** Kache's paired job builds with both tools on one runner, from restored dependencies, and times each. Three dispatched runs on `61d887ee` with Freight `c4f39a4a` gave these seconds, Cargo then Freight:
+
+| Run | x86_64 | ARM64 |
+| --- | --- | --- |
+| [52658695840](https://github.com/joshuarli/kache/actions/runs/52658695840) | 248, 254 | 148, 148 |
+| [52669304158](https://github.com/joshuarli/kache/actions/runs/52669304158) | 205, 204 | 231, 226 |
+| [52669316549](https://github.com/joshuarli/kache/actions/runs/52669316549) | 244, 246 | 253, 261 |
+| Median | 244, 246 | 231, 226 |
+
+In every run both tools hit their exact dependency cache and ran the same 26 rustc calls and three build scripts. The binaries were static and hardened, a second Freight build gave identical files, and a build cancelled halfway left no process behind. The end-to-end fixtures and both compiler oracles passed on Freight's binaries. The spread between runners (148 to 253 s on ARM64) is far larger than the gap between the tools, so only the paired times are comparable.
+
+These are replays of one tree, so they don't count toward the five code changes. Those must still come from Kache's ordinary work, and Cargo stays in production until then.
+
 ### Forge as Forge builds it
 
 Forge builds twice in one target directory: `rustc_codegen_forge`, a shared library that the compiler loads, and then the static `forge` command. `RUSTFLAGS` turns `crt-static` off for both, `cargo rustc --bin forge -- -C target-feature=+crt-static` turns it on for the command alone, and features are unified over the whole workspace so that both use the same dependencies. The planner takes all of this now, and it follows the rules of the Cargo in Forge's toolchain, which differ from the older one's when a profile strips debug information by itself.
