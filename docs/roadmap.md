@@ -325,6 +325,18 @@ Kache's warm suite took a median of 214 s with Freight and 231 s with nextest ov
 
 T2 keeps the tests of each program and the last time of each test in `TARGET/.freight/test-run/history.db`, a SQLite file. A program with rustc's test harness is asked again when its file, its command, its directory or its environment changed. A program with its own `main` is asked in every run, because it can read its tests from other files. The file counts as changed when its inode, size or times did: reading every program to compare digests would take longer than asking it. A run starts with the tests that failed last time, then those of changed programs, then the longest. Without a history, or with a damaged one, only the tests that failed last time come first. The rest is in nextest's order. Shards stay nextest's slices: balancing them by local times could give two machines shards that miss a test.
 
+**T3 on 2026-12-31:** `freight test` runs the build in a process of its own and starts the tests of each program when its tasks are done. Each test holds a token of the pool that the build's tasks and compiler threads share, so all of them together stay within `--build-jobs`. Nothing accounts for memory yet (FRT-11).
+
+Kache's workspace was built from nothing and tested three times with each tool, in turns, with eight jobs and eight test threads. Both ran the same 5,707 tests, and all passed:
+
+| Pair | Cargo and nextest | Freight |
+| --- | --- | --- |
+| 1 | 221 s | 173 s |
+| 2 | 201 s | 179 s |
+| 3 | 213 s | 173 s |
+
+The host was busy, so read the difference within each pair: 11 to 22% less time with Freight. Freight used 1 to 11% more CPU time in user mode. In its runs the first test started after 22 to 23 s, the last compiler ended after 150 to 159 s, and tests ran beside compilers for about 100 s.
+
 T4 starts `--affected` at whole packages and their dependents. Running several qualified tests in one process stays an opt-in experiment: a benchmark has to show a gain, and no phase depends on it.
 
 ### Targets

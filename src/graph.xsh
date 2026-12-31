@@ -19,7 +19,7 @@ export type Settings = {
 ## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for. `programs` holds the test programs in the order in which Cargo runs them.
 export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str], programs: List[TestProgram]}
 
-## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`.
+## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`. It can run when the tasks in `needs` are finished.
 export type TestProgram = {
   package: Str,
   kind: Str,
@@ -35,6 +35,7 @@ export type TestProgram = {
   library_dirs: List[Str],
   scratch: Str,
   own_main: Bool,
+  needs: List[Str],
 }
 
 type Names = {hash: Str, dir: Str, task: Str}
@@ -508,8 +509,14 @@ pure runner_for(capture: model.Capture, triple: Str) -> Result[List[Str], Error]
 pure test_programs(
   capture: model.Capture, settings: Settings, names: Map[Names], closures: Map[Closure],
 ) -> Result[List[TestProgram], Error] {
-  let searched = [
-    result_file(names.get(f"{index}")?) for index in range(capture.units.len()) if is_run(capture.units[index])
+  let all = [index for index in range(capture.units.len())]
+  let runs = [names.get(f"{index}")? for index in all if is_run(capture.units[index])]
+  let searched = [result_file(name) for name in runs]
+  let scripts_done = [name.task for name in runs]
+  # An integration test can look for the binary of another package without saying so.
+  let binaries = [
+    names.get(f"{index}")?.task for index in all
+    if "bin" in capture.units[index].target.kind and ! is_test(capture.units[index]) and ! is_run(capture.units[index])
   ]
   collect {
     for index, unit in capture.units {
@@ -543,6 +550,7 @@ pure test_programs(
         library_dirs: [root, @shared, capture.libdirs.get(triple)?],
         scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
         own_main: has_own_main(package, unit),
+        needs: [own.task, @scripts_done, @if is_integration { binaries } else { [] }],
       )
     }
   }

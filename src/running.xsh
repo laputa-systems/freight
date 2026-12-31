@@ -1,8 +1,12 @@
 ##! Runs each test in a process of its own and leaves nothing of it behind.
+use beside
 use discovery
+use history
+use jobserver
 use nextest
 use replay
 use report
+use selecting
 
 # One run of a test that has not ended. Times are readings of the monotonic clock in nanoseconds. `stop_at` is null for a test without a limit, and `warn_at` is when it is called slow next.
 type Active = {
@@ -17,6 +21,9 @@ export enum Form: Str { Human = "human", Json = "json" }
 ## How to run a selection. `common` are the build's arguments, for the command that repeats a failure. `outputs` is an empty directory for what the tests print. The name of each test that fails is added to `failed` at once, so that a cancelled run has it too.
 export type Limits = {profile: nextest.Profile, threads: Int, outputs: Path, failed: Path, form: Form, common: List[Str]}
 
+## What a run came to. `selection` also has the tests that came from the build, and `new` the listings that were not known before.
+export type Outcome = {selection: discovery.Selection, new: Map[history.Listing], results: List[report.Ended], built: Bool}
+
 # What a test gets to end by itself after TERM, as in nextest.
 const GRACE = 10s
 
@@ -29,24 +36,33 @@ pure nanoseconds(length: Duration) -> Int {
   length / 1ms * NANOSECONDS
 }
 
-## The processes that this one has started, or taken over, and that have not ended.
-export proc children() [process, error] -> Result[List[Int], Error] {
-  let me = process.current_pid()?
-  [entry.pid for entry in process.list()? if entry.parent_pid == me and entry.status != "Z"]
+# A process whose first thread has ended is a zombie to the system, but its other threads can go on.
+proc has_ended(pid: Int, status: Str) -> Bool {
+  return false when status != "Z"
+  if let Ok(threads) = fs.children(p"/proc" / f"{pid}/task") { [thread for thread in threads].len() <= 1 } else { true }
 }
 
-# Whether a test started the process, which then has the tests' variables. It can have ended, and then nothing needs to be done.
-proc from_a_test(pid: Int) -> Bool {
+## The processes that this one has started, or taken over, and that have not ended.
+export proc children() -> Result[List[Int], Error] {
+  let me = process.current_pid()?
+  [entry.pid for entry in process.list()? if entry.parent_pid == me and ! has_ended(entry.pid, entry.status)]
+}
+
+# Whether a test or a build started the process, which then has their variables. It can have ended, and then nothing needs to be done.
+proc from_this_run(pid: Int) -> Bool {
   let environment = Path(f"/proc/{pid}/environ").read_bytes() ?? b""
-  bytes.from_text(replay.TESTING + "=") in environment
+  bytes.from_text(replay.TESTING + "=") in environment or bytes.from_text(replay.POOL) in environment
 }
 
 ## Kill every process that this one has started and that is still there, also one that left its test's process group. `before` are those that a shell started before it became this program. They stay, and so do orphans of theirs that come back to this process instead. Requires that orphans come back to this process.
 export proc stop_all(before: List[Int]) [process, time, io, error] {
   let started = time.monotonic()?
+  # One look can miss a process whose parent ends during it.
+  var looks = 0
   while true {
-    let found = [pid for pid in children()? if pid not in before and (before.is_empty() or from_a_test(pid))]
-    return when found.is_empty()
+    let found = [pid for pid in children()? if pid not in before and (before.is_empty() or from_this_run(pid))]
+    looks = if found.is_empty() { looks + 1 } else { 0 }
+    return when looks == 2
 
     if time.monotonic()? - started > nanoseconds(GRACE) {
       eprint f"could not end these processes: {[f"{pid}" for pid in found].join(", ")}"
@@ -109,26 +125,79 @@ proc remember(file: Path, name: Str) -> Result[Unit, Error] {
   open.close()?
 }
 
-## Run the selected tests, tell `report` about each result, and return the results in the order they ended.
-export proc carry_out(selection: discovery.Selection, limits: Limits) -> Result[List[report.Ended], Error] {
+# The tests to run, those from `next` on still waiting, and the build that brings more of them. Each running test holds one of the build's tokens, of which this process has `held`, and `requests` wait for more. `built` turns false when the build fails.
+type Queue = {
+  found: discovery.Found, tests: List[Waiting], next: Int, build: beside.Build?, held: Int, requests: List[ProcessHandle], built: Bool,
+}
+
+# Add the tests of the programs that the build has finished. A failed test that runs again stays ahead of them.
+proc fetched(queue: Queue, wanted: selecting.Wanted) -> Result[Queue, Error] {
+  if let build = queue.build {
+    let ready = beside.arrived(build)?
+    return Ok(queue) when ready.programs.is_empty()
+
+    let known = queue.found.selection.tests.len()
+    let found = selecting.joined(queue.found, selecting.choose(ready.programs, wanted)?)
+    let waiting = queue.tests[queue.next..]
+    let again = [test for test in waiting if test.attempt > 1]
+    let first = [test.index for test in waiting if test.attempt == 1]
+    let all = [@first, @[index for index in range(found.selection.tests.len()) if index >= known]]
+    let tests = [@again, @[Waiting(index:, attempt: 1) for index in selecting.ordered(found, all, wanted)]]
+    return Ok({...queue, found: found, tests: tests, next: 0, build: ready.build})
+  }
+  Ok(queue)
+}
+
+# Ask for the tokens that the waiting tests need, and give back those that nothing uses.
+proc balanced(queue: Queue, running_tests: Int, threads: Int) -> Result[Queue, Error] {
+  if let build = queue.build {
+    jobserver.give_back(build.pool, queue.held - running_tests)?
+    var requests = queue.requests
+    while requests.len() < queue.tests.len() - queue.next and running_tests + requests.len() < threads {
+      requests += [jobserver.request(build.pool)?]
+    }
+    return Ok({...queue, held: running_tests, requests: requests})
+  }
+  Ok(queue)
+}
+
+# The build has ended, so tests need no tokens any more. One that this run has stopped has not failed.
+proc without_build(queue: Queue, wanted: selecting.Wanted, ok: Bool, stopped: Bool) -> Result[Queue, Error] {
+  let last = if ok and ! stopped { fetched(queue, wanted)? } else { {...queue, tests: [], next: 0} }
+  if ok and ! stopped {
+    for program in last.build?.waiting ?? [] {
+      fail f"the build ended without saying that {program.executable} is finished"
+    }
+  }
+  for request in queue.requests {
+    # It can have got its token just now.
+    let _ = process.kill(request.pid, signal: "KILL")
+  }
+  Ok({...last, build: null, requests: [], built: ok or stopped})
+}
+
+## Run the tests of `first` in the order of `places`, tell `report` about each result, and return the results in the order they ended. While `building` runs, the wanted tests of each program that it finishes are added, and each test holds one of its tokens. No further test starts when it fails, and a failure that ends the run stops it.
+export proc carry_out(
+  first: discovery.Found, places: List[Int], wanted: selecting.Wanted, limits: Limits, building: beside.Build?,
+) -> Result[Outcome, Error] {
   let {profile, form, common} = limits
   let shown = form == .Human
+  var queue = Queue(
+    found: first, tests: [Waiting(index:, attempt: 1) for index in places], next: 0, build: building, held: 0, requests: [], built: true,
+  )
   var results: List[report.Ended] = []
-  var again: List[Waiting] = []
-  var next = 0
   var active: List[Active] = []
   var stopped = false
   while true {
-    while active.len() < limits.threads and ! stopped and (next < selection.tests.len() or ! again.is_empty()) {
-      if again.is_empty() {
-        active += [start(selection, limits, Waiting(index: next, attempt: 1))?]
-        next += 1
-      } else {
-        active += [start(selection, limits, again[0])?]
-        again = again[1..]
-      }
+    queue = fetched(queue, wanted)? when ! stopped
+    let selection = queue.found.selection
+    let allowed = if queue.build == null { limits.threads } else { queue.held }
+    while active.len() < allowed and queue.next < queue.tests.len() {
+      active += [start(selection, limits, queue.tests[queue.next])?]
+      queue = {...queue, next: queue.next + 1}
     }
-    break when active.is_empty()
+    break when active.is_empty() and queue.build == null
+    queue = balanced(queue, active.len(), limits.threads)?
 
     # What ended of the processes that this one adopted. The tests keep their status.
     let _ = unix.reap_child_events()?
@@ -137,12 +206,26 @@ export proc carry_out(selection: discovery.Selection, limits: Limits) -> Result[
       nearest = due(one) when due(one) < nearest
     }
     let left = nearest - time.monotonic()?
-    let ended = process.wait_timeout([one.handle for one in active], time.millis(if left > 0 { left / NANOSECONDS + 1 } else { 0 }))?
+    var handles = [@[one.handle for one in active], @queue.requests]
+    if let build = queue.build {
+      handles += [build.handle]
+    }
+    let ended = process.wait_timeout(handles, time.millis(if left > 0 { left / NANOSECONDS + 1 } else { 0 }))?
     let now = time.monotonic()?
     if ended == null {
       active = [
         remind(one, now, report.name(selection, one.index), profile, shown)? for one in active
       ]
+      continue
+    }
+    if ended.index >= active.len() {
+      let request = ended.index - active.len()
+      if request == queue.requests.len() {
+        queue = without_build(queue, wanted, ended.status.ok, stopped)?
+      } else {
+        fail "a test could not wait for a token of the build" when ! ended.status.ok
+        queue = {...queue, held: queue.held + 1, requests: [@queue.requests[0..request], @queue.requests[request + 1..]]}
+      }
       continue
     }
     let one = active[ended.index]
@@ -153,7 +236,8 @@ export proc carry_out(selection: discovery.Selection, limits: Limits) -> Result[
     remember(limits.failed, report.name(selection, one.index))? when failed
     if failed and one.attempt <= profile.retries {
       report.failed_attempt(selection, one.index, one.attempt, profile.retries + 1) when shown
-      again += [Waiting(index: one.index, attempt: one.attempt + 1)]
+      continue when stopped
+      queue = {...queue, tests: [Waiting(index: one.index, attempt: one.attempt + 1), @queue.tests[queue.next..]], next: 0}
       continue
     }
     let result = report.Ended(
@@ -162,7 +246,13 @@ export proc carry_out(selection: discovery.Selection, limits: Limits) -> Result[
       slow: now - one.started >= nanoseconds(profile.slow_after), output: one.output,
     )
     if failed {
-      stopped = profile.fail_fast
+      if profile.fail_fast and ! stopped {
+        stopped = true
+        queue = {...queue, tests: [], next: 0}
+        if let build = queue.build {
+          beside.stop(build)
+        }
+      }
     } else {
       one.output.stdout.remove()?
       one.output.stderr.remove()?
@@ -174,5 +264,5 @@ export proc carry_out(selection: discovery.Selection, limits: Limits) -> Result[
     }
     results += [result]
   }
-  results
+  Outcome(selection: queue.found.selection, new: queue.found.new, results:, built: queue.built)
 }

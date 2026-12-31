@@ -1,4 +1,5 @@
 ##! Builds and runs a workspace's tests without Cargo and nextest.
+use beside
 use discovery
 use filterset
 use history
@@ -7,6 +8,7 @@ use planner
 use replay
 use report
 use running
+use selecting
 use test_arguments
 use tests as test_programs
 use workspace_build
@@ -14,6 +16,8 @@ use workspace_build
 # The exit statuses of nextest.
 const TESTS_FAILED = 100
 const NO_TESTS = 4
+# As when XSH stops at an error.
+const BUILD_FAILED = 3
 # As every command says that it was called wrongly.
 const REFUSED = 2
 
@@ -93,34 +97,6 @@ proc remember(file: Path, news: history.History) {
   }
 }
 
-# Every wanted test in every round, and of these only the shard's.
-pure narrowed(found: discovery.Selection, request: test_arguments.Request, before: List[Str]) -> discovery.Selection {
-  var tests: List[discovery.Test] = []
-  for index in range(found.tests.len()) {
-    continue when request.only_failed and report.name(found, index) not in before
-    if let shard = request.shard {
-      continue when index % shard.count != shard.index - 1
-    }
-    tests += [found.tests[index]]
-  }
-  {...found, tests: tests, skipped: found.skipped + found.tests.len() - tests.len()}
-}
-
-# Longer than any test, in nanoseconds.
-const FOREVER = 1000000000000000
-
-# The soonest news first: tests that failed last time, then those of programs that changed, then the longest, so that none of these is left over at the end. A test without a time can be long.
-pure sorted_by_history(
-  selection: discovery.Selection, before: List[Str], changed: Map[history.Listing], times: Map[Int],
-) -> discovery.Selection {
-  let ranked = range(selection.tests.len()) |> sort-by { |index|
-    let name = report.name(selection, index)
-    let rank = if name in before { 0 } else if selection.programs[selection.tests[index].program].id in changed { 1 } else { 2 }
-    rank * 2 * FOREVER - (times.get(name) ?? FOREVER)
-  }
-  {...selection, tests: [selection.tests[index] for index in ranked]}
-}
-
 type Ready = {request: test_arguments.Request, project: Path, profile: nextest.Profile, standing: filterset.Filter, asked: filterset.Filter?}
 
 # What the arguments and the settings come to. An error here is the caller's.
@@ -164,26 +140,24 @@ proc main(...argv: List[Str]) {
   let cpus = threads_of()?
   # Held until the tests have ended: another build would replace the programs.
   let _lock = fs.lock(replay.lock_file(target)?)?
-  let built = workspace_build.carry_out(
+  let jobs = request.jobs ?? cpus
+  let quiet = workspace_build.Mode(plan: false, report_units: false, quiet: true)
+  let build = workspace_build.prepare(
     workspace_build.Build(
-      toolchain:, project:, target_dir: target, jobs: request.jobs ?? cpus, wrapper: request.wrapper, crates: request.crates,
-      tests: true, arguments: request.build,
+      toolchain:, project:, target_dir: target, jobs:, wrapper: request.wrapper, crates: request.crates, tests: true,
+      arguments: request.build,
     ),
-    workspace_build.Mode(plan: false, report_units: false, quiet: true),
+    true,
   )?
-  let programs = test_programs.executables(built)?
+  let programs = build.kept.programs
   if request.no_run {
-    for {command} in programs {
-      print (command[command.len() - 1])
+    workspace_build.complete(build, jobs, quiet)?
+    for {executable} in programs {
+      print (executable)
     }
     return
   }
 
-  let ambient = replay.testing_env(target)?
-  let threads = request.threads ?? profile.threads ?? cpus
-  let state = path.absolute(target)? / ".freight/test-run"
-  state.mkdir(parents: true)?
-  let before = failures(state / "failed")?
   let known = [filterset.Subject(package: program.package, binary: program.target, test: "") for program in programs]
   if let filter = asked {
     if let nothing = filterset.unmatched(filter, known) {
@@ -198,37 +172,48 @@ proc main(...argv: List[Str]) {
   # From here on what a program leaves behind comes back to this process, and nothing stays when it ends.
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }
-  let filter = if let extra = asked { filterset.all_of([standing, extra]) } else { standing }
+  let threads = request.threads ?? profile.threads ?? cpus
+  let state = path.absolute(target)? / ".freight/test-run"
+  state.mkdir(parents: true)?
   let remembered = history.load(state / "history.db")
-  let found = discovery.select(
-    [discovery.program(program, ambient) for program in programs], filter, request.names, request.ignored, threads,
-    remembered.listings,
-  )?
-  remember(state / "history.db", history.History(listings: found.new, times: {}))
-  let once = narrowed(found.selection, request, before)
+  let wanted = selecting.Wanted(
+    filter: if let extra = asked { filterset.all_of([standing, extra]) } else { standing }, names: request.names,
+    ignored: request.ignored, only_failed: request.only_failed, shard: request.shard, failed: failures(state / "failed")?, remembered:,
+    ambient: replay.testing_env(target)?, jobs: threads,
+  )
+  # Only the whole list says which tests a shard has and what another round repeats.
+  let whole = request.list or request.shard != null or request.rounds > 1
+  let changed = workspace_build.out_of_date(build)?
+  workspace_build.complete(build, jobs, quiet)? when changed and whole
+  let running_build: beside.Build? = if changed and ! whole { beside.start(build, jobs)? } else { null }
+  let first = selecting.choose(if running_build == null { programs } else { [] }, wanted)?
+  remember(state / "history.db", history.History(listings: first.new, times: {}))
   if request.list {
-    for index in range(once.tests.len()) {
-      let test = once.tests[index]
-      let id = once.programs[test.program].id
+    let {tests, programs: listed} = first.selection
+    for test in tests {
+      let id = listed[test.program].id
       if request.form == .Json { print (json.encode({kind: "listed", id: id, test: test.name})?) } else { print f"{id} {test.name}" }
     }
     return
   }
-  if once.tests.is_empty() {
-    eprint "no tests to run"
-    exit NO_TESTS
-  }
-  let round = sorted_by_history(once, before, found.new, remembered.times)
-  let selection = {...round, tests: [test for _ in range(request.rounds) for test in round.tests]}
 
   let outputs = state / "output"
   outputs.remove()?
   outputs.mkdir()?
   let started = time.monotonic()?
-  let results = running.carry_out(
-    selection, running.Limits(profile:, threads:, outputs:, failed: state / "failed", form: request.form, common: request.common),
+  let count = first.selection.tests.len()
+  let order = selecting.ordered(first, [index for index in range(count)], wanted)
+  let repeated = [test for _ in range(request.rounds) for test in first.selection.tests]
+  let {selection, new, results, built} = running.carry_out(
+    {...first, selection: {...first.selection, tests: repeated}}, [round * count + index for round in range(request.rounds) for index in order], wanted,
+    running.Limits(profile:, threads:, outputs:, failed: state / "failed", form: request.form, common: request.common),
+    running_build,
   )?
   let nanoseconds = time.monotonic()? - started
+  if built and selection.tests.is_empty() {
+    eprint "no tests to run"
+    exit NO_TESTS
+  }
 
   let totals = report.Totals(
     results:, skipped: selection.skipped, unstarted: selection.tests.len() - results.len(), nanoseconds:,
@@ -247,7 +232,11 @@ proc main(...argv: List[Str]) {
   }
   remember(
     state / "history.db",
-    history.History(listings: {}, times: {[report.name(selection, result.index)]: result.nanoseconds for result in results}),
+    history.History(listings: new, times: {[report.name(selection, result.index)]: result.nanoseconds for result in results}),
   )
-  exit TESTS_FAILED when ! failed.is_empty()
+  exit TESTS_FAILED when built and ! failed.is_empty()
+  if ! built {
+    eprint "freight test: the build failed"
+    exit BUILD_FAILED
+  }
 }

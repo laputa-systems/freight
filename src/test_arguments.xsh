@@ -2,6 +2,7 @@
 use discovery
 use nextest
 use running
+use selecting
 use tables
 
 ## What the caller asked for. `threads` is null when the profile decides, and `shard` is null for every test.
@@ -18,7 +19,7 @@ export type Request = {
   filters: List[Str],
   names: List[Str],
   ignored: discovery.Ignored,
-  shard: Shard?,
+  shard: selecting.Shard?,
   threads: Int?,
   retries: Int?,
   fail_fast: Bool?,
@@ -29,9 +30,6 @@ export type Request = {
   no_run: Bool,
   form: running.Form,
 }
-
-## Every `count`th test, starting with the one at `index`, which counts from 1.
-export type Shard = {index: Int, count: Int}
 
 const NONE = Request(
   project: "", toolchain: "", target_dir: "", wrapper: "", crates: "", jobs: null, build: [], common: [], profile: "default",
@@ -61,13 +59,13 @@ pure number(option: Str, value: Str, least: Int) -> Result[Int, Error] {
   found
 }
 
-pure shard(value: Str) -> Result[Shard, Error] {
+pure shard(value: Str) -> Result[selecting.Shard, Error] {
   let parts = SHARD.captures(value)
   return Err(tables.unsupported(f"--partition {value}; it takes slice:INDEX/COUNT")) when parts.is_empty()
   let count = number("--partition", parts[2], 1)?
   let index = number("--partition", parts[1], 1)?
   return Err(tables.PlanError.Malformed(f"--partition {value}")) when index > count
-  Shard(index:, count:)
+  selecting.Shard(index:, count:)
 }
 
 pure with_value(before: Request, option: Str, value: Str) -> Result[Request, Error] {

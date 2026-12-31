@@ -28,6 +28,6 @@ cli main(
     workspace_build.Mode(plan:, report_units:, quiet: false),
   )?
   if tests and ! plan {
-    test_programs.list(test_programs.executables(programs)?, target_dir / ".freight/tests.json")?
+    test_programs.list(test_programs.executables(programs)?, workspace_build.list_file(target_dir))?
   }
 }
