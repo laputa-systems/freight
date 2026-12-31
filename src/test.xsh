@@ -1,8 +1,10 @@
 ##! Builds and runs a workspace's tests without Cargo and nextest.
+use affected
 use beside
 use discovery
 use filterset
 use history
+use kept
 use nextest
 use planner
 use replay
@@ -30,6 +32,7 @@ const USAGE = """
     NAME                              run tests whose name contains it
     -E FILTER                         run what package(), binary() and test() take
     --failed                          run what failed last time
+    --affected [--base REV]           run what the changes since REV can reach, by default since origin/HEAD
     --run-ignored only|all            run ignored tests
     --partition slice:INDEX/COUNT     run one of several shards
     --release, --cargo-profile NAME   build with another of Cargo's profiles
@@ -117,6 +120,18 @@ proc prepared(words: List[Str]) -> Result[Ready, Error] {
   Ready(request:, project:, profile:, standing: filterset.parse(profile.filter)?, asked:)
 }
 
+# Leaves out of a build what no change can reach, if the caller wants that.
+proc affected_by_changes(
+  build: workspace_build.Prepared, project: Path, request: test_arguments.Request,
+) -> Result[workspace_build.Prepared, Error] {
+  return Ok(build) unless request.affected
+
+  let {programs, base, everything} = affected.programs(project, request.base, kept.plan(build.kept))?
+  let why = if everything == null { "" } else { f", because {everything}" }
+  eprint f"affected since {base[0..12]}: {programs.len()} of {build.kept.programs.len()} test programs{why}"
+  workspace_build.narrowed(build, programs)?
+}
+
 proc refuse(why: Str) {
   eprint f"freight test: {why}\nSee freight test --help."
   exit REFUSED
@@ -142,23 +157,16 @@ proc main(...argv: List[Str]) {
   let _lock = fs.lock(replay.lock_file(target)?)?
   let jobs = request.jobs ?? cpus
   let quiet = workspace_build.Mode(plan: false, report_units: false, quiet: true)
-  let build = workspace_build.prepare(
+  let whole_build = workspace_build.prepare(
     workspace_build.Build(
       toolchain:, project:, target_dir: target, jobs:, wrapper: request.wrapper, crates: request.crates, tests: true,
       arguments: request.build,
     ),
     true,
   )?
-  let programs = build.kept.programs
-  if request.no_run {
-    workspace_build.complete(build, jobs, quiet)?
-    for {executable} in programs {
-      print (executable)
-    }
-    return
-  }
-
-  let known = [filterset.Subject(package: program.package, binary: program.target, test: "") for program in programs]
+  let known = [
+    filterset.Subject(package: program.package, binary: program.target, test: "") for program in whole_build.kept.programs
+  ]
   if let filter = asked {
     if let nothing = filterset.unmatched(filter, known) {
       refuse(f"no test program of this build matches {nothing}")
@@ -169,6 +177,21 @@ proc main(...argv: List[Str]) {
       refuse(f"no test program of the workspace matches {nothing}, which the profile's default-filter names")
     }
   }
+  let found = affected_by_changes(whole_build, project, request)
+  if let Err(problem) = found {
+    refuse(problem.message) when problem is affected.AffectedError.NoBase
+  }
+  let build = found?
+  let programs = build.kept.programs
+  return when programs.is_empty() and request.affected
+  if request.no_run {
+    workspace_build.complete(build, jobs, quiet)?
+    for {executable} in programs {
+      print (executable)
+    }
+    return
+  }
+
   # From here on what a program leaves behind comes back to this process, and nothing stays when it ends.
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }

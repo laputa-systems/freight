@@ -16,10 +16,15 @@ export type Settings = {
   config_env: Map[Str],
 }
 
-## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for. `programs` holds the test programs in the order in which Cargo runs them.
-export type Plan = {tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str], programs: List[TestProgram]}
+## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for. `programs` holds the test programs in the order in which Cargo runs them, and `binaries` those that a test can start.
+export type Plan = {
+  tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str], programs: List[TestProgram], binaries: List[Binary],
+}
 
-## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`. It can run when the tasks in `needs` are finished.
+## A binary of the build, by its file name. `reach` holds the directories of the local packages that it is compiled from.
+export type Binary = {name: Str, reach: List[Str]}
+
+## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`. It can run when the tasks in `needs` are finished. `reach` holds the directories of the local packages that it is compiled from.
 export type TestProgram = {
   package: Str,
   kind: Str,
@@ -36,6 +41,7 @@ export type TestProgram = {
   scratch: Str,
   own_main: Bool,
   needs: List[Str],
+  reach: List[Str],
 }
 
 type Names = {hash: Str, dir: Str, task: Str}
@@ -506,8 +512,23 @@ pure runner_for(capture: model.Capture, triple: Str) -> Result[List[Str], Error]
   words
 }
 
+# For each unit, the directories of the local packages that it is compiled from.
+pure reaches(capture: model.Capture, order: List[Int]) -> Result[Map[List[Str]], Error] {
+  var found: Map[List[Str]] = {}
+  for index in order {
+    let unit = capture.units[index]
+    let package = package_of(capture, unit)?
+    var roots: List[Str] = if package.local { [package.root] } else { [] }
+    for {index: below} in unit.dependencies {
+      roots += [root for root in found.get(f"{below}")? if root not in roots]
+    }
+    found[f"{index}"] = roots
+  }
+  found
+}
+
 pure test_programs(
-  capture: model.Capture, settings: Settings, names: Map[Names], closures: Map[Closure],
+  capture: model.Capture, settings: Settings, names: Map[Names], closures: Map[Closure], reach: Map[List[Str]],
 ) -> Result[List[TestProgram], Error] {
   let all = [index for index in range(capture.units.len())]
   let runs = [names.get(f"{index}")? for index in all if is_run(capture.units[index])]
@@ -551,6 +572,7 @@ pure test_programs(
         scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
         own_main: has_own_main(package, unit),
         needs: [own.task, @scripts_done, @if is_integration { binaries } else { [] }],
+        reach: reach.get(f"{index}")?,
       )
     }
   }
@@ -890,5 +912,10 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
       yield names.get(f"{index}")?.hash when unit.package in primary and ! is_run(unit) and ! is_doctest(unit)
     }
   }
-  Plan(tasks:, early:, primary: asked, programs: test_programs(capture, settings, names, closures)?)
+  let reach = reaches(capture, order)?
+  let binaries = [
+    Binary(name: capture.units[index].target.name, reach: reach.get(f"{index}")?) for index in range(capture.units.len())
+    if "bin" in capture.units[index].target.kind and ! is_test(capture.units[index])
+  ]
+  Plan(tasks:, early:, primary: asked, programs: test_programs(capture, settings, names, closures, reach)?, binaries:)
 }

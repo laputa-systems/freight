@@ -69,6 +69,11 @@ export proc carry_out(build: Build, mode: Mode) -> Result[List[graph.TestProgram
   prepared.kept.programs
 }
 
+## Only what `programs` need.
+export pure narrowed(prepared: Prepared, programs: List[graph.TestProgram]) -> Result[Prepared, Error] {
+  {...prepared, kept: kept.narrowed(prepared.kept, programs)?}
+}
+
 ## Whether `complete` would run anything.
 export proc out_of_date(prepared: Prepared) -> Result[Bool, Error] {
   replay.out_of_date(kept.plan(prepared.kept), prepared.settings)?

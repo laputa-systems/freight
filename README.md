@@ -30,6 +30,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `NAME` | runs tests whose name contains it |
 | `-E FILTER` | runs what a [nextest filter](https://nexte.st/docs/filtersets/) of `package()`, `binary()` and `test()` takes; with several `-E`, what any of them takes |
 | `--failed` | runs what has failed and not passed since, also in a cancelled run. It leaves out tests that a run did not get to. |
+| `--affected`, `--base REV` | builds and runs the test programs that the changes since the work tree left `REV` can reach, by default `origin/HEAD`. Without a selection of packages it looks at the whole workspace. |
 | `--run-ignored only`, `--run-ignored all` | runs ignored tests |
 | `--partition slice:2/3` | runs the second of three shards |
 | `--release`, `--cargo-profile NAME` | builds with a profile of `Cargo.toml` other than `test` |
@@ -42,6 +43,8 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 The features, `--target` and `--offline` are the build's. The exit status is 0 when every test passed, 100 when one failed, 4 when there was none to run, 2 when an argument, a filter or a setting is refused, and 3 when the build or the run itself failed.
 
 Tests start while other programs are still being compiled. A unit test waits for its own program, and an integration test also for every binary of the build. Tests and compilers share `--build-jobs` slots until the build ends; from then on `--test-threads` alone limits the tests. The summary's time then includes the build. A test failure that ends the run also stops the build. With `--list`, `--partition` or `--stress` the whole build comes first.
+
+`--affected` counts uncommitted files and files that git does not know. A change to a package reaches every program that is compiled from it. It also reaches programs of packages whose sources contain a path to the changed file, look for their files above their own directory, or name a binary that the change reaches. A change to a manifest, `Cargo.lock`, a toolchain file, Cargo's or nextest's configuration, or a file outside every package reaches everything. A test that puts together the name of another package's file or binary from parts can be missed, so run everything before a release.
 
 A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 

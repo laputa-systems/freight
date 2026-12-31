@@ -5,7 +5,7 @@ use running
 use selecting
 use tables
 
-## What the caller asked for. `threads` is null when the profile decides, and `shard` is null for every test.
+## What the caller asked for. `base` is the revision that `affected` compares with. `threads` is null when the profile decides, and `shard` is null for every test.
 export type Request = {
   project: Str,
   toolchain: Str,
@@ -26,6 +26,8 @@ export type Request = {
   failure_output: nextest.FailureOutput?,
   rounds: Int,
   only_failed: Bool,
+  affected: Bool,
+  base: Str,
   list: Bool,
   no_run: Bool,
   form: running.Form,
@@ -34,12 +36,12 @@ export type Request = {
 const NONE = Request(
   project: "", toolchain: "", target_dir: "", wrapper: "", crates: "", jobs: null, build: [], common: [], profile: "default",
   filters: [], names: [], ignored: .Skip, shard: null, threads: null, retries: null, fail_fast: null, failure_output: null,
-  rounds: 1, only_failed: false, list: false, no_run: false, form: .Human,
+  rounds: 1, only_failed: false, affected: false, base: "origin/HEAD", list: false, no_run: false, form: .Human,
 )
 
 const VALUED = [
   "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--cargo-profile", "--profile", "-P", "-E", "--filterset",
-  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format",
+  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format", "--base",
 ]
 # Those that add up when they are given more than once.
 const ADDED = ["-E", "--filterset"]
@@ -89,6 +91,7 @@ pure with_value(before: Request, option: Str, value: Str) -> Result[Request, Err
     "-j" => {...before, threads: number(option, value, 1)?}
     "--retries" => {...before, retries: number(option, value, 0)?}
     "--failure-output" => {...before, failure_output: value.require(nextest.FailureOutput)?}
+    "--base" => {...before, affected: true, base: value}
     "--stress" => {...before, rounds: number(option, value, 1)?}
     else => {...before, form: value.require(running.Form)?}
   }
@@ -118,6 +121,7 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
     }
     match option {
       "--failed" => { request = {...request, only_failed: true} }
+      "--affected" => { request = {...request, affected: true} }
       "--list" => { request = {...request, list: true} }
       "--no-run" => { request = {...request, no_run: true} }
       "--no-fail-fast" => { request = {...request, fail_fast: false} }
@@ -154,6 +158,10 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
         }
       }
     }
+  }
+  # A change is looked for in every package unless some are named.
+  if request.affected and true not in [word in SELECTING or word in SELECTING_ALONE for word in request.build] {
+    request = {...request, build: request.build.push("--workspace")}
   }
   request
 }
