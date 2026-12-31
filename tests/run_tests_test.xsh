@@ -149,6 +149,15 @@ test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
   let build = builds.test_command(project, ["--no-run"])?[1..]
   run sh @build
   test.eq(order(run_tests(project, arguments)?.records)[0..3], ["panics", "passes", "sees_an_orphan_end"], "a changed program before what takes long")?
+
+  let failing = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=aborts) | test(=exits) | test(=panics)"]
+  let _ = run_tests(project, failing)?
+  with db = sqlite.open(builds.target(project, "freight") / ".freight/test-run/history.db")? {
+    for index, name in ["panics", "exits", "aborts"] {
+      let _ = db.execute(f"UPDATE time SET nanoseconds = {index + 1} WHERE test LIKE '%{name}'")?
+    }
+  }?
+  test.eq(order(run_tests(project, failing)?.records), ["panics", "exits", "aborts"], "the quickest failure first")?
 }
 
 # Holds the compile of the test program `passing` until a test of another program has failed, or for longer than any test here lasts.

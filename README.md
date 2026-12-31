@@ -49,7 +49,7 @@ Tests start while other programs are still being compiled. A unit test waits for
 
 `--doc` builds the libraries and has the toolchain's rustdoc test one after another. Each example is a test in the same report. A run stops after the first library with a failure, unless `--no-fail-fast` is given. `NAME`, `--list`, `--affected`, `--run-ignored` and `--test-threads` work as above. A `NAME` cannot contain a space. The arguments that select test programs, `-E`, `--failed`, `--partition`, `--stress`, `--retries` and `--no-run` are refused, and nextest's filter, time limits and JUnit file do not apply. The exit status is 0 when there are no examples.
 
-A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
+A run starts with the tests that failed last time, the quickest first, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 
 A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
 
