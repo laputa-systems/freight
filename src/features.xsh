@@ -1,4 +1,4 @@
-##! Which features and optional dependencies a build turns on, as Cargo's resolvers 2 and 3 decide: a package that both the host and the target need has two answers.
+##! Which features and optional dependencies a build turns on, as Cargo's resolvers decide: with 2 and 3, a package that both the host and the target need has two answers.
 use manifest
 use tables
 use workspace
@@ -56,11 +56,11 @@ pure arrival(package: Str, on_host: Bool) -> Step {
 }
 
 # What only the tests of a package need counts when the package itself is asked for, not when it is a dependency.
-pure edges_of(package: workspace.Package, on_host: Bool, asked_for: Bool) -> List[workspace.Edge] {
+pure edges_of(space: workspace.Workspace, package: workspace.Package, on_host: Bool, asked_for: Bool) -> List[workspace.Edge] {
   [
     edge for edge in package.edges
     if asked_for or edge.requirement.kind != manifest.Dev
-    if if on_host or edge.requirement.kind == manifest.Build { edge.on_host } else { edge.on_target }
+    if space.one_answer or (if on_host or edge.requirement.kind == manifest.Build { edge.on_host } else { edge.on_target })
   ]
 }
 
@@ -85,7 +85,7 @@ pure requested(space: workspace.Workspace, selected: List[Str], request: Request
       }
       unknown = [other for other in unknown if other != name]
     }
-    for on_host in if is_macro(package) { [false, true] } else { [false] } {
+    for on_host in if is_macro(package) and ! space.one_answer { [false, true] } else { [false] } {
       steps += [step(id, on_host, value) for value in values]
       steps += [arrival(id, on_host)]
     }
@@ -140,9 +140,9 @@ export pure resolve(space: workspace.Workspace, selected: List[Str], request: Re
       }
       dependencies[key] = true
     }
-    for edge in edges_of(package, now.on_host, now.package in selected) {
+    for edge in edges_of(space, package, now.on_host, now.package in selected) {
       let to = space.packages.get(edge.to)?
-      let on_host = now.on_host or edge.requirement.kind == manifest.Build or is_macro(to)
+      let on_host = ! space.one_answer and (now.on_host or edge.requirement.kind == manifest.Build or is_macro(to))
       if now.kind == Arrival {
         if ! edge.requirement.optional {
           steps += asked(edge, on_host, to).push(arrival(edge.to, on_host))
@@ -172,6 +172,14 @@ export pure resolve(space: workspace.Workspace, selected: List[Str], request: Re
   var sorted: Map[List[Str]] = {}
   for {key, value} in features {
     sorted[key] = value |> sort()
+  }
+  if space.one_answer {
+    for {key, value} in sorted {
+      sorted[key.replace("target\t", with: "host\t")] = value
+    }
+    for key in dependencies.keys() {
+      dependencies[key.replace("target\t", with: "host\t")] = true
+    }
   }
   Activated(features: sorted, dependencies:)
 }

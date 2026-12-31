@@ -22,7 +22,7 @@ export type Package = {
   unlocked: List[Str],
 }
 
-## A workspace. `members` and `defaults` are package IDs: all members, and those that Cargo builds without `--workspace`. `packages` has those that apply to the host or the target, and `details` also the other local ones. The rest is what the plan depends on besides manifests: `layouts` has every local package's by its directory, `folders` the directories in each one that a member pattern names, and `above` the manifests that would make this project part of another workspace.
+## A workspace. `members` and `defaults` are package IDs: all members, and those that Cargo builds without `--workspace`. `packages` has those that apply to the host or the target, and `details` also the other local ones. The rest is what the plan depends on besides manifests: `layouts` has every local package's by its directory, `folders` the directories in each one that a member pattern names, and `above` the manifests that would make this project part of another workspace. With `one_answer`, a package has the same features for the host and the target, and the dependencies of all platforms count: that is Cargo's resolver 1.
 export type Workspace = {
   root: Path,
   document: Map[Any],
@@ -33,10 +33,11 @@ export type Workspace = {
   layouts: Map[manifest.Layout],
   folders: Map[List[Str]],
   above: List[Path],
+  one_answer: Bool,
 }
 
 ## The two platforms of a build.
-export type Platforms = {host: Str, target: Str, cfgs: Map[List[Str]]}
+export type Platforms = {host: Str, requested: Str, cfgs: Map[List[Str]]}
 
 type Local = {manifest: manifest.Manifest, layout: manifest.Layout, member: Bool}
 
@@ -106,23 +107,20 @@ pure directories(root: Path, patterns: List[Str], known: Map[List[Str]]) -> Resu
   }
 }
 
-proc check_resolver(document: Map[Any], shared: Map[Any]) -> Result[Unit, Error] {
+proc resolver(document: Map[Any], shared: Map[Any]) -> Result[Str, Error] {
   let package = tables.table(document, "package")?
   let edition = match package.get("edition") ?? "2015" {
     text is Str => text
     else => tables.text(tables.table(shared, "package")?, "edition", missing: "2015")?
   }
   let implied = if edition == "2024" { "3" } else if edition == "2021" { "2" } else { "1" }
-  let version = tables.text(shared, "resolver", missing: tables.text(package, "resolver", missing: implied)?)?
-  if version not in ["2", "3"] {
-    return Err(tables.unsupported(f"feature resolver {version}"))
-  }
+  tables.text(shared, "resolver", missing: tables.text(package, "resolver", missing: implied)?)
 }
 
 # Packages with a directory by their keys in the lockfile: the members, what they reach through path dependencies, and `patched`. A member's path dependency inside the workspace is a member too.
 proc local_packages(
   root: Path, document: Map[Any], shared: manifest.Shared, locked: Map[lockfile.Locked], known_folders: Map[List[Str]],
-  patched: List[Path],
+  patched: List[Path], standard: Bool,
 ) -> Result[Map[Local], Error] {
   let listed = directories(root, tables.words(shared.workspace, "members")?, known_folders)?
   var members = [dir for dir in listed if ! checkouts.is_excluded(root, dir, shared.workspace)?]
@@ -147,8 +145,8 @@ proc local_packages(
     }
     let known = if member { shared } else { {...shared, root: dir, workspace: tables.table(own, "workspace")?} }
     tables.only(known.workspace, WORKSPACE_FIELDS, f"the workspace table in {dir.display()}")?
-    let layout = manifest.layout(dir)?
-    let package = manifest.parse(own, dir, layout, "", known)?
+    let layout = manifest.layout(dir, untested: standard)?
+    let package = manifest.parse(own, dir, layout, "", known, untested: standard)?
     let key = lockfile.key(package.name, package.version, "")
     if key not in locked {
       return Err(stale(f"it does not list {package.name} {package.version}"))
@@ -216,16 +214,16 @@ pure candidates(
   }
 }
 
-## Read the workspace in `root`. `locked` is its lockfile, `unpacked` the directory of each package that has a checksum, by that checksum, `commits` the files of each commit, by its id, and `registries` the index of each registry that the configuration names. With `testing`, the members have their dev-dependencies.
+## Read the workspace in `root`. `locked` is its lockfile, `unpacked` the directory of each package that has a checksum, by that checksum, `commits` the files of each commit, by its id, and `registries` the index of each registry that the configuration names. With `testing`, the members have their dev-dependencies. `standard` is for the workspace of the standard library.
 export proc read(
   root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], commits: Map[checkouts.Checkout],
-  registries: Map[Str], on: Platforms, testing: Bool,
+  registries: Map[Str], on: Platforms, testing: Bool, standard: Bool = false,
 ) -> Result[Workspace, Error] {
   let document = toml.read(root / "Cargo.toml")?.require(Map[Any])?
   let shared = manifest.Shared(root:, workspace: tables.table(document, "workspace")?, registries:)
   tables.only(shared.workspace, WORKSPACE_FIELDS, "the workspace table")?
   if "package" not in document {
-    tables.only(document, VIRTUAL_FIELDS, "the workspace manifest")?
+    tables.only(document, if standard { VIRTUAL_FIELDS.push("cargo-features") } else { VIRTUAL_FIELDS }, "the workspace manifest")?
   }
   var above: List[Path] = []
   if "workspace" not in document {
@@ -240,7 +238,10 @@ export proc read(
       return Err(tables.unsupported(f"a project below another manifest, {file.display()}"))
     }
   }
-  check_resolver(document, shared.workspace)?
+  let version = resolver(document, shared.workspace)?
+  if version not in (if standard { ["1"] } else { ["2", "3"] }) {
+    return Err(tables.unsupported(f"feature resolver {version}"))
+  }
   let patterns = tables.words(shared.workspace, "members")?.extend(tables.words(shared.workspace, "default-members")?)
   let known_folders = folders(root, patterns)?
   let patch_tables = tables.table(document, "patch")?
@@ -254,7 +255,7 @@ export proc read(
     for {key: name, value} in tables.table(patch_tables, "crates-io")?
   ]
   let patched = [Path(patch.path) for patch in patches if patch.path != ""]
-  let locals = local_packages(root, document, shared, locked, known_folders, patched)?
+  let locals = local_packages(root, document, shared, locked, known_folders, patched, standard)?
   let replaced = replacements(patches, locked, locals)?
 
   var ids: Map[Str] = {}
@@ -312,7 +313,7 @@ export proc read(
       } else {
         manifest.Shared(root: dir, workspace: {}, registries: {})
       }
-      let read = manifest.parse(document, dir, manifest.layout(dir, from_registry: true)?, item.source, around)?
+      let read = manifest.parse(document, dir, manifest.layout(dir, untested: true)?, item.source, around, untested: true)?
       # What a package of a repository finds by a path is of the same commit.
       let requirements = [
         if wanted.path == "" { wanted } else { {...wanted, path: "", source: lockfile.declared(item.source)} }
@@ -346,15 +347,15 @@ export proc read(
       names = names.push(ids.get(to)?, name)
       continue when wanted.kind == manifest.Dev and ! (testing and member)
 
-      for triple in [on.host, on.target] {
-        let condition = f"{triple} {wanted.platform}"
+      for platform in ["", on.requested] {
+        let condition = f"{platform} {wanted.platform}"
         if condition not in active {
-          active[condition] = platforms.applies(wanted.platform, triple, on.cfgs.get(triple)?)?
+          active[condition] = platforms.applies(wanted.platform, if platform == "" { on.host } else { platform }, on.cfgs.get(platform)?)?
         }
       }
-      let on_host = active.get(f"{on.host} {wanted.platform}")?
-      let on_target = active.get(f"{on.target} {wanted.platform}")?
-      if on_host or on_target {
+      let on_host = active.get(f" {wanted.platform}")?
+      let on_target = active.get(f"{on.requested} {wanted.platform}")?
+      if on_host or on_target or standard {
         edges += [Edge(to: ids.get(to)?, requirement: wanted, on_host:, on_target:)]
         pending += [to]
       }
@@ -384,5 +385,6 @@ export proc read(
   }
   Workspace(
     root:, document:, packages:, members:, defaults:, details: used.extend(unused), layouts:, folders: known_folders, above:,
+    one_answer: standard,
   )
 }

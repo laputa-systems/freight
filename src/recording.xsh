@@ -1,5 +1,7 @@
 ##! Records the programs a build starts, and compares two recorded builds unit by unit.
 
+use capture_document
+
 ## A recording that cannot be compared.
 export error RecordError = Malformed
 
@@ -64,6 +66,10 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
       Ok(value) => { passed[name] = bytes.from_text(value) }
       Err(_) => {}
     }
+  }
+  let settings = capture_document.environment()?.settings
+  for name in settings.keys() {
+    passed[name] = bytes.from_text(settings[name])
   }
   let status = process.run(process.command_argv("strace", argv, cwd:, env: passed, env_clear: true))?
 

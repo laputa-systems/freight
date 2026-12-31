@@ -172,9 +172,10 @@ pure requested_target(arguments: List[Str]) -> Result[Str, Error] {
   if found.is_empty() { "" } else { found[0] }
 }
 
-proc standard_packages(cargo: Path, toolchain: Path) -> Result[List[capture_document.PackageDetails], Error] {
+# Cargo looks for the settings that name the crates' source in the current directory, so this runs in the project.
+proc standard_packages(cargo: Path, toolchain: Path, project: Path) -> Result[List[capture_document.PackageDetails], Error] {
   let manifest = model.library(toolchain) / "Cargo.toml"
-  let printed = run.text $cargo metadata --format-version 1 --locked --offline --all-features --manifest-path $manifest
+  let printed = cd (project) { run.text $cargo metadata --format-version 1 --locked --offline --all-features --manifest-path $manifest }?
   let packages = json.decode(printed)?.require(RawMetadata)?.packages
   [{...package, id: model.standard(package.id)} for package in packages]
 }
@@ -203,7 +204,7 @@ cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args
   let metadata = json.decode(documents.metadata)?.require(RawMetadata)?
   let used = set.from([package_id(unit.require(RawUnit)?) for unit in raw_graph.units])
   let packages = if true in [model.is_standard(id) for id in used] {
-    metadata.packages.extend(standard_packages(cargo, toolchain)?)
+    metadata.packages.extend(standard_packages(cargo, toolchain, project)?)
   } else {
     metadata.packages
   }
@@ -213,8 +214,9 @@ cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args
   let units = [checked_unit(unit, telling)? for unit in raw_graph.units]
   let config = json.decode(documents.config)?.require(Map[Any])?
 
-  let requested = requested_target(own_args)?
-  let tools = capture_document.compiler(toolchain, config, requested, capture_document.environment_rustflags()?)?
+  let given = capture_document.environment()?
+  let requested = capture_document.requested(given, requested_target(own_args)?)
+  let tools = capture_document.compiler(toolchain, config, requested, given)?
   let workspace = toml.read(Path(metadata.workspace_root) / "Cargo.toml")?.require(Map[Any])?
   let profile = profiles.chosen(workspace, config, units[raw_graph.roots[0]].profile.name)?
   let capture = capture_document.document(

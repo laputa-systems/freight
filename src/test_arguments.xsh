@@ -48,7 +48,7 @@ const VALUED = [
 const ADDED = ["-E", "--filterset"]
 # The build's options that select packages and programs, and those that change how they are compiled.
 const SELECTING = ["-p", "--package", "--bin", "--test"]
-const COMPILING = ["--target", "--features", "-F"]
+const COMPILING = ["--target", "--features", "-F", "-Z"]
 const SELECTING_ALONE = ["--workspace", "--lib", "--bins", "--tests"]
 
 # Those of this command that a repeated run needs as well.
@@ -115,7 +115,8 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
   var options: List[Str] = []
   var index = 0
   while index < words.len() {
-    let cut = words[index].split("=", maxsplit: 1)
+    let word = words[index]
+    let cut = if word.starts_with("-Z") and word != "-Z" { ["-Z", word.byte_slice(2)] } else { word.split("=", maxsplit: 1) }
     let option = cut[0]
     index += 1
     if ! option.starts_with("-") {

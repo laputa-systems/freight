@@ -6,7 +6,7 @@ use tables
 ## Which kind of table a dependency comes from.
 export enum Kind { Normal, Build, Dev }
 
-## A dependency as one table of a manifest declares it. `name` is its name in that table. `path` is a directory, or empty for a package that comes from `source`, written as a lockfile writes it but without the commit of a git source.
+## A dependency as one table of a manifest declares it. `name` is its name in that table. `public` says that the package's API shows it. `path` is a directory, or empty for a package that comes from `source`, written as a lockfile writes it but without the commit of a git source.
 export type Requirement = {
   name: Str,
   package: Str,
@@ -19,17 +19,19 @@ export type Requirement = {
   optional: Bool,
   default_features: Bool,
   features: List[Str],
+  public: Bool,
 }
 
-## A target and the features without which Cargo leaves it out. `test` and `doctest` say whether `cargo test` tests it.
+## A target and the features without which Cargo leaves it out. `test` and `doctest` say whether `cargo test` tests it, and `harness` whether rustc gives its tests a `main`.
 export type CrateTarget = {
   target: model.Target,
   required_features: List[Str],
+  harness: Bool,
   test: Bool,
   doctest: Bool,
 }
 
-## A package's manifest. `features` includes the features that optional dependencies imply.
+## A package's manifest. `features` includes the features that optional dependencies imply. With `tells_public`, the package says which of its dependencies are public, and the others are private.
 export type Manifest = {
   root: Path,
   path: Path,
@@ -39,6 +41,7 @@ export type Manifest = {
   links: Str,
   features: Map[List[Str]],
   requirements: List[Requirement],
+  tells_public: Bool,
   targets: List[CrateTarget],
   details: capture_document.PackageDetails,
 }
@@ -50,7 +53,7 @@ export type Shared = {root: Path, workspace: Map[Any], registries: Map[Str]}
 export const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 
 const MANIFEST_FIELDS = [
-  "package", "lib", "bin", "example", "test", "bench", "features", "dependencies", "build-dependencies",
+  "cargo-features", "package", "lib", "bin", "example", "test", "bench", "features", "dependencies", "build-dependencies",
   "dev-dependencies", "target", "lints", "workspace", "profile", "badges",
   "hints", "patch",
 ]
@@ -68,7 +71,7 @@ const TARGET_FIELDS = [
 ]
 const DEPENDENCY_FIELDS = [
   "version", "path", "features", "default-features", "default_features", "optional", "package", "workspace", "registry",
-  "registry-index", "git", "rev", "tag", "branch",
+  "registry-index", "git", "rev", "tag", "branch", "public",
 ]
 const PATCH_FIELDS = ["version", "path", "package", "registry", "registry-index", "git", "rev", "tag", "branch"]
 const GIT_REFERENCES = ["rev", "tag", "branch"]
@@ -109,14 +112,14 @@ proc found_in(root: Path, dir: Str) -> Result[List[Found], Error] {
   }
 }
 
-## Look at the package in `root`. Nothing else about its files matters to a plan. Nobody tests a package from a registry, so its tests and examples are left out.
-export proc layout(root: Path, from_registry: Bool = false) -> Result[Layout, Error] {
+## Look at the package in `root`. Nothing else about its files matters to a plan. With `untested`, its tests and examples are left out: nobody tests a package from a registry or one of the standard library.
+export proc layout(root: Path, untested: Bool = false) -> Result[Layout, Error] {
   let readmes = [name for name in README_FILES if (root / name).exists()?]
   Layout(
     library: (root / "src/lib.rs").exists()?, main: (root / "src/main.rs").exists()?,
     script: (root / "build.rs").exists()?, readme: if readmes.is_empty() { "" } else { readmes[0] },
-    programs: found_in(root, "src/bin")?, examples: if from_registry { [] } else { found_in(root, "examples")? },
-    tests: if from_registry { [] } else { found_in(root, "tests")? },
+    programs: found_in(root, "src/bin")?, examples: if untested { [] } else { found_in(root, "examples")? },
+    tests: if untested { [] } else { found_in(root, "tests")? },
   )
 }
 
@@ -264,6 +267,7 @@ pure requirement(
     optional: tables.flag(table, "optional", false)?,
     default_features: tables.flag(table, "default-features", true)?,
     features: tables.words(table, "features")?,
+    public: tables.flag(table, "public", false)?,
   )
 }
 
@@ -345,6 +349,7 @@ pure library(
         kind: crate_types, crate_types:, name:, src_path: (root / Path(path).normalize()).display(), edition:,
       ),
       required_features: [],
+      harness: tables.flag(table, "harness", true)?,
       test: tables.flag(table, "test", true)?,
       doctest: tables.flag(table, "doctest", true)? and true in [name in DOCTESTABLE for name in crate_types],
     ),
@@ -356,6 +361,7 @@ type Program = {
   path: Str,
   crate_types: List[Str],
   required_features: List[Str],
+  harness: Bool,
   test: Bool,
 }
 
@@ -388,6 +394,7 @@ pure programs(
         name:, path:,
         crate_types: if kind == "example" and "crate-type" in table { tables.words(table, "crate-type")? } else { ["bin"] },
         required_features: tables.words(table, "required-features")?,
+        harness: tables.flag(table, "harness", true)?,
         test: tables.flag(table, "test", tested)?,
       ),
     ]
@@ -396,7 +403,7 @@ pure programs(
     let names = [item.name for item in chosen]
     let paths = [item.path for item in chosen]
     chosen += [
-      Program(name: item.name, path: item.path, crate_types: ["bin"], required_features: [], test: tested)
+      Program(name: item.name, path: item.path, crate_types: ["bin"], required_features: [], harness: true, test: tested)
       for item in found
       if item.name not in names and item.path not in paths
     ]
@@ -410,6 +417,7 @@ pure programs(
         src_path: (root / Path(item.path).normalize()).display(), edition:,
       ),
       required_features: item.required_features,
+      harness: item.harness,
       test: item.test,
       doctest: false,
     )
@@ -418,11 +426,11 @@ pure programs(
 }
 
 pure all_programs(
-  manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str, from_registry: Bool,
+  manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str, untested: Bool,
 ) -> Result[List[CrateTarget], Error] {
   let main = if files.main { [Found(name: tables.text(package, "name")?, path: "src/main.rs")] } else { [] }
   let bins = programs(manifest, package, root, "bin", main.extend(files.programs), edition, what)?
-  return bins when from_registry
+  return bins when untested
 
   for value in (manifest.get("bench") ?? []).require(List[Any])? {
     if tables.flag(value.require(Map[Any])?, "test", false)? {
@@ -451,6 +459,7 @@ pure build_script(package: Map[Any], root: Path, files: Layout, edition: Str) ->
         src_path: (root / Path(path).normalize()).display(), edition:,
       ),
       required_features: [],
+      harness: false,
       test: false,
       doctest: false,
     ),
@@ -470,11 +479,15 @@ pure optional(package: Map[Any], field: Str) -> Result[Str?, Error] {
 }
 
 ## Read the manifest of the package in `root`, whose files are `files`. `source` is its source in the lockfile, empty for a path. The caller fills in the package ID.
-export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, shared: Shared) -> Result[Manifest, Error] {
+export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, shared: Shared, untested: Bool = false) -> Result[Manifest, Error] {
   let path = root / "Cargo.toml"
   let what = path.display()
   tables.only(document, MANIFEST_FIELDS, what)?
   tables.only(tables.table(document, "hints")?, HINT_FIELDS, f"the hints of {what}")?
+  let unstable = tables.words(document, "cargo-features")?
+  for name in unstable {
+    return Err(tables.unsupported(f"the unstable feature {name} of {what}")) when name != "public-dependency"
+  }
   let package = inherited(tables.table(document, "package")?, shared, what)?
   tables.only(package, PACKAGE_FIELDS, f"the package table of {what}")?
   if "workspace" in package and (root / tables.text(package, "workspace")?).normalize() != shared.root {
@@ -490,7 +503,7 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
   let features = feature_table(document, wanted)?
   let targets = [
     @library(document, package, root, files, edition, what)?,
-    @all_programs(document, package, root, files, edition, what, source != "")?,
+    @all_programs(document, package, root, files, edition, what, untested)?,
     @build_script(package, root, files, edition)?,
   ]
   if targets.is_empty() or targets[0].target.kind == ["custom-build"] {
@@ -505,6 +518,7 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
     links: tables.text(package, "links")?,
     features:,
     requirements: wanted,
+    tells_public: "public-dependency" in unstable,
     targets:,
     details: capture_document.PackageDetails(
       id: "",

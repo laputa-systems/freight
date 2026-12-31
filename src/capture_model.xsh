@@ -82,7 +82,7 @@ export pure library(toolchain: Path) -> Path {
 ## A `[env]` entry of Cargo's configuration.
 export type ConfigEnv = {value: Str, force: Bool}
 
-## A captured build. `release` says that the profile starts at Cargo's release profile. `root_flags` is what `cargo rustc` gives only the unit it was asked for. `impossible` lists the crate types of its units that a target cannot produce and the compiler leaves out. `runners` holds the commands that Cargo's configuration puts before a program that it runs, by target.
+## A captured build. `release` says that the profile starts at Cargo's release profile. `root_flags` is what `cargo rustc` gives only the unit it was asked for. `impossible` lists the crate types of its units that a target cannot produce and the compiler leaves out. `runners` holds the commands that Cargo's configuration puts before a program that it runs. These and the other maps are by the `platform` of a unit, because the host's units can have other settings than those for a requested target with the same triple. With `host_apart`, the linker for the host is only for build scripts and procedural macros.
 export type Capture = {
   version: Int,
   sources: List[capture_source.Source],
@@ -92,6 +92,7 @@ export type Capture = {
   requested_target: Str,
   workspace_root: Str,
   linkers: Map[Str],
+  host_apart: Bool,
   runners: Map[List[Str]],
   host_rustflags: List[Str],
   target_rustflags: List[Str],

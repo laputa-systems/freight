@@ -4,6 +4,7 @@ use features
 use followed_cargo
 use manifest
 use profiles
+use standard
 use tables
 use workspace
 
@@ -13,7 +14,7 @@ export type Filter = {lib: Bool, all_bins: Bool, bins: List[Str], all_tests: Boo
 ## A filter that leaves the choice to Cargo's rules.
 export const DEFAULT = Filter(lib: false, all_bins: false, bins: [], all_tests: false, tests: [], examples_in_docs: false)
 
-## What a build is for. `testing` is for what `cargo test` builds. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them.
+## What a build is for. `testing` is for what `cargo test` builds. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them. `library` is null for the standard library that comes with the toolchain.
 export type Goal = {
   selected: List[Str],
   only: Filter,
@@ -23,6 +24,7 @@ export type Goal = {
   target: Str,
   explicit_target: Bool,
   keeps_debuginfo: followed_cargo.KeepsDebuginfo,
+  library: standard.Library?,
 }
 
 ## The units of a build and the indexes of those it was asked for.
@@ -42,14 +44,17 @@ type Node = {
 # What a unit is built for: Cargo hands this from a unit to its dependencies.
 type Purpose = {on_host: Bool, host_features: Bool, unwind: Bool}
 
-# `dev` is for a dependency that only tests and examples have.
-type Link = {to: Node, purpose: Purpose, extern_name: Str, dependency: Str, dev: Bool}
+# `dev` is for a dependency that only tests and examples have, and `implied` for the standard library's crates, which no manifest names.
+type Link = {
+  to: Node, purpose: Purpose, extern_name: Str, dependency: Str, dev: Bool, private: Bool = false, implied: Bool = false,
+}
 
-type Known = {space: workspace.Workspace, activated: features.Activated, goal: Goal}
+# `library` holds the packages of the standard library that everything for the target depends on.
+type Known = {space: workspace.Workspace, activated: features.Activated, goal: Goal, library: List[Str]}
 
 type Visit = {node: Node, purpose: Purpose, leaving: Bool}
 
-type Place = {to: Int, extern_name: Str}
+type Place = {to: Int, extern_name: Str, private: Bool, implied: Bool}
 
 # `linked_debuginfo` is set when the unit or something that is linked into it has debug information.
 type Final = {order: Str, node: Node, links: List[Place], linked_debuginfo: Bool}
@@ -87,10 +92,13 @@ pure node_key(known: Known, node: Node) -> Result[Str, Error] {
     let types = if target.crate_types == ["bin"] { "9" } else { [place(name, TYPE_ORDER) for name in target.crate_types].join("\t") }
     "1" + place(target.kind[0], KIND_ORDER) + types
   }
+  let package = known.space.packages.get(node.package)?
+  # The standard library's copy of a crate is somewhere else than Cargo's.
+  let source = target.src_path.replace(package.manifest.root.display(), with: "")
   [
-    known.space.packages.get(node.package)?.order, kind, target.name, target.src_path,
+    package.order, kind, target.name, source,
     profiles.sort_key(node.settings.profile)?, if node.on_host { "0" } else { "1" },
-    place(node.mode, MODE_ORDER), node.features.join("\t"),
+    place(node.mode, MODE_ORDER), node.features.join("\t"), if model.is_standard(node.package) { "1" } else { "0" },
   ].join("\n")
 }
 
@@ -111,7 +119,7 @@ pure settings_for(known: Known, package: workspace.Package, purpose: Purpose) ->
 }
 
 pure library_link(
-  known: Known, from: Node, purpose: Purpose, to: workspace.Package, target: model.Target, names: List[Str], dev: Bool,
+  known: Known, from: Node, purpose: Purpose, to: workspace.Package, target: model.Target, names: List[Str], dev: Bool, private: Bool = false,
 ) -> Result[Link, Error] {
   let for_host = runs_on_host(target)
   let next = Purpose(
@@ -125,7 +133,23 @@ pure library_link(
     return Err(tables.PlanError.Malformed(f"{from.package} gives {to.id} the names {given.join(" and ")}"))
   }
   let built = node(known, to, target, settings_for(known, to, next)?, from.on_host or for_host, "build", next.host_features)?
-  Link(to: built, purpose: next, extern_name: given[0], dependency: names[0], dev:)
+  Link(to: built, purpose: next, extern_name: given[0], dependency: names[0], dev:, private:)
+}
+
+# The crates of the standard library that a unit can use without a manifest that names them.
+pure implied_links(known: Known, from: Node) -> Result[List[Link], Error] {
+  return Ok([]) when known.library.is_empty() or from.on_host or model.is_standard(from.package)
+
+  let purpose = Purpose(on_host: false, host_features: false, unwind: false)
+  collect {
+    for id in known.library {
+      let to = known.space.packages.get(id)?
+      let library = [item.target for item in to.manifest.targets if is_library(item.target)][0]
+      let link = library_link(known, from, purpose, to, library, [""], false)?
+      # Only what these crates need follows the rule that a test unwinds.
+      yield {...link, purpose: {...link.purpose, unwind: known.goal.testing}, implied: true}
+    }
+  }
 }
 
 # The programs of a package that its integration tests can start.
@@ -156,8 +180,10 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
   }
   let is_script = from.target.kind == ["custom-build"]
   let testing = from.mode in ["test", "doctest"] or from.target.kind == ["example"]
+  let tells = package.manifest.tells_public and is_library(from.target)
   var wanted: Map[Str] = {}
   var only_dev: Map[Bool] = {}
+  var public: Map[Bool] = {}
   for edge in package.edges {
     let dev = edge.requirement.kind == manifest.Dev
     continue when (edge.requirement.kind == manifest.Build) != is_script or (dev and ! testing)
@@ -169,14 +195,15 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
     }
     wanted[known.space.packages.get(edge.to)?.order] = edge.to
     only_dev[edge.to] = dev and (only_dev.get(edge.to) ?? true)
+    public[edge.to] = edge.requirement.public or (public.get(edge.to) ?? false)
   }
-  var links: List[Link] = []
+  var links = implied_links(known, from)?
   for id in wanted.values() {
     let to = known.space.packages.get(id)?
     let libraries = [item.target for item in to.manifest.targets if is_library(item.target)]
     continue when libraries.is_empty()
 
-    links += [library_link(known, from, purpose, to, libraries[0], package.names.get(id)?, only_dev.get(id)?)?]
+    links += [library_link(known, from, purpose, to, libraries[0], package.names.get(id)?, only_dev.get(id)?, private: tells and ! public.get(id)?)?]
   }
   return links when is_script
 
@@ -185,7 +212,12 @@ pure links_of(known: Known, from: Node, purpose: Purpose) -> Result[List[Link], 
       known, package, script, profiles.for_running(from.settings), from.on_host, "run-custom-build",
       purpose.host_features,
     )?
-    links += [Link(to: ran, purpose: for_script, extern_name: script.name.replace("-", with: "_"), dependency: "", dev: false)]
+    links += [
+      Link(
+        to: ran, purpose: for_script, extern_name: script.name.replace("-", with: "_"), dependency: "", dev: false,
+        private: tells,
+      ),
+    ]
   }
   if ! is_library(from.target) or from.mode == "doctest" {
     let own = [item.target for item in package.manifest.targets if is_linkable(item.target)]
@@ -327,7 +359,7 @@ pure with_metadata(known: Known, links: Map[List[Link]]) -> Result[Map[List[Link
         for theirs in links.get(other.to.key)? {
           if theirs.to.mode == "run-custom-build" {
             let name = if other.dependency == "" { package.manifest.name } else { other.dependency }
-            let link = {...theirs, dependency: name}
+            let link = {...theirs, dependency: name, private: false}
             if link not in (added.get(script.to.key) ?? []) {
               added = added.push(script.to.key, link)
             }
@@ -385,10 +417,31 @@ pure settled(known: Known, links: Map[List[Link]], node: Node, on_host: Bool, be
   {...made, key: node_key(known, made)?}
 }
 
+pure has_harness(known: Known, node: Node) -> Result[Bool, Error] {
+  let targets = known.space.packages.get(node.package)?.manifest.targets
+  node.mode == "test" and true in [item.harness for item in targets if item.target == node.target]
+}
+
+# The build with the packages of the standard library added to the user's.
+pure with_library(own: Known, library: standard.Library, roots: List[Node]) -> Result[Known, Error] {
+  let {space, activated, ..} = own
+  let tested = library.harness != "" and true in [has_harness(own, root)? for root in roots]
+  {
+    ...own,
+    space: {...space, packages: {...space.packages, ...library.packages}},
+    activated: features.Activated(
+      features: {...activated.features, ...library.activated.features},
+      dependencies: {...activated.dependencies, ...library.activated.dependencies},
+    ),
+    library: if tested { set.from([@library.roots, library.harness]).to_list() } else { library.roots },
+  }
+}
+
 ## Plan a build.
 export pure plan(space: workspace.Workspace, activated: features.Activated, goal: Goal) -> Result[Plan, Error] {
-  let known = Known(space:, activated:, goal:)
-  let roots = asked_for(known)?
+  let own = Known(space:, activated:, goal:, library: [])
+  let roots = asked_for(own)?
+  let known = if let library = goal.library { with_library(own, library, roots)? } else { own }
   let links = graph(known, roots)?
   var finals: List[Final] = []
   var numbers: Map[Int] = {}
@@ -413,7 +466,7 @@ export pure plan(space: workspace.Workspace, activated: features.Activated, goal
         continue
       }
       let below = [
-        Place(to: numbers.get(link.to.key)?, extern_name: link.extern_name) for link in links.get(key)?
+        Place(to: numbers.get(link.to.key)?, extern_name: link.extern_name, private: link.private, implied: link.implied) for link in links.get(key)?
       ]
       let theirs = [finals[link.to] for link in below]
       let made = settled(known, links, now.node, now.purpose.on_host, theirs)?
@@ -445,7 +498,7 @@ export pure plan(space: workspace.Workspace, activated: features.Activated, goal
       features: finals[number].node.features,
       dependencies: [
         model.Dependency(
-          index: positions.get(f"{link.to}")?, extern_crate_name: link.extern_name, private: false, noprelude: false, nounused: false,
+          index: positions.get(f"{link.to}")?, extern_crate_name: link.extern_name, private: link.private, noprelude: link.implied, nounused: link.implied,
         ) for link in finals[number].links
       ],
     ) for number in order

@@ -11,11 +11,12 @@ use git_checkout
 use inputs
 use lockfile
 use profiles
+use standard
 use tables
 use units
 use workspace
 
-## The arguments of `cargo build` or, with `testing`, of `cargo test --no-run` that a plan depends on. `profile` is empty for the one that Cargo takes by itself. `root_flags` are the compiler flags after `--`, as `cargo rustc` takes them.
+## The arguments of `cargo build` or, with `testing`, of `cargo test --no-run` that a plan depends on. `profile` is empty for the one that Cargo takes by itself. `library` is null without `-Z build-std`. `root_flags` are the compiler flags after `--`, as `cargo rustc` takes them.
 export type Options = {
   testing: Bool,
   profile: Str,
@@ -24,6 +25,7 @@ export type Options = {
   only: units.Filter,
   target: Str,
   features: features.Request,
+  library: standard.Wanted?,
   root_flags: List[Str],
 }
 
@@ -48,16 +50,32 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
   var names: List[Str] = []
   var all = false
   var default = true
+  var unstable: Map[List[Str]] = {}
   var index = 0
   while index < words.len() {
     let cut = words[index].split("=", maxsplit: 1)
     let word = cut[0]
     index += 1
+    if word.starts_with("-Z") {
+      var option = words[index - 1].byte_slice(2)
+      if option == "" and index < words.len() {
+        option = words[index]
+        index += 1
+      }
+      let parts = option.split("=", maxsplit: 1)
+      if parts[0] not in ["build-std", "build-std-features"] {
+        return Err(tables.unsupported(f"the argument -Z {parts[0]}"))
+      }
+      unstable[parts[0]] = if parts.len() > 1 { [name for name in parts[1].split(",") if name != ""] } else { [] }
+      continue
+    }
     match word {
       "--release" => { asked += ["release"] }
       "-r" => { asked += ["release"] }
       "--workspace" => { all_members = true }
       "--offline" => { offline = true }
+      # A lockfile that does not fit is always an error here.
+      "--locked" => {}
       "--all-features" => { all = true }
       "--no-default-features" => { default = false }
       "--lib" => { only = {...only, lib: true} }
@@ -111,10 +129,18 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
     }
   }
   return Err(tables.PlanError.Malformed(f"two profiles: {asked.join(" and ")}")) when set.from(asked).len() > 1
+  let library: standard.Wanted? = if let Ok(crates) = unstable.get("build-std") {
+    standard.Wanted(crates:, features: unstable.get("build-std-features") ?? standard.DEFAULT_FEATURES)
+  } else {
+    null
+  }
+  if library != null and only.examples_in_docs {
+    return Err(tables.unsupported("--doc with -Z build-std"))
+  }
   Arguments(
     options: Options(
       testing:, profile: if asked.is_empty() { "" } else { asked[0] }, all_members:, packages:, only:, target:, features: features.Request(names:, all:, default:),
-      root_flags:,
+      library:, root_flags:,
     ),
     offline:,
   )
@@ -144,10 +170,10 @@ pure incremental(config: Map[Any], ambient: configuration.Ambient) -> Result[Boo
   if ambient.ci { false } else { null }
 }
 
-# Cargo refuses a package that asks for a newer compiler.
+# Cargo refuses a package that asks for a newer compiler. The standard library in a toolchain is made for its compiler.
 pure check_compiler(version: Str, space: workspace.Workspace, plan: units.Plan) -> Result[Unit, Error] {
   let own = [number as Int for number in version.words()[1].split("-")[0].split(".")]
-  for id in set.from([unit.package for unit in plan.units]) {
+  for id in set.from([unit.package for unit in plan.units if ! model.is_standard(unit.package)]) {
     let package = space.packages.get(id)?.manifest
     continue when package.rust_version == ""
 
@@ -190,19 +216,25 @@ export proc request(toolchain: Path, project: Path, cache: Path, options: Option
 export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let started = time.now()
   let {options, ambient, ..} = request
+  let target = capture_document.requested(ambient.given, options.target)
+  if options.library != null and target == "" {
+    return Err(tables.PlanError.Malformed("-Z build-std needs --target"))
+  }
   let root = Path(request.root)
   let cargo_home = Path(ambient.cargo_home)
   let keeps_debuginfo = followed_cargo.keeps_debuginfo(Path(request.toolchain))?
   let absent = [file.display() for file in capture_source.config_files(root, cargo_home) if ! file.exists()?]
   let config = configuration.read(root, cargo_home)?
   check_rustdoc(config)? when options.only.examples_in_docs
-  let tools = capture_document.compiler(Path(request.toolchain), config, options.target, ambient.rustflags)?
+  let tools = capture_document.compiler(Path(request.toolchain), config, target, ambient.given)?
   let locked = lockfile.read(root / "Cargo.lock")?
   let unpacked = crates.unpacked(lockfile.external(locked), Path(request.crates), offline:)?
   let trees = git_checkout.checked_out(lockfile.commits(locked), Path(request.crates), offline:)?
   let commits = {[entry.key]: checkouts.read(entry.value)? for entry in trees}
   let registries = configuration.registries(config)?
-  let space = workspace.read(root, locked, unpacked, commits, registries, {host: tools.host, target: tools.target, cfgs: tools.cfgs}, options.testing)?
+  let on = workspace.Platforms(host: tools.host, requested: target, cfgs: tools.cfgs)
+  let space = workspace.read(root, locked, unpacked, commits, registries, on, options.testing)?
+  let library = if let wanted = options.library { standard.read(Path(request.toolchain), wanted, on)? } else { null }
   let selected = selection(space, options)?
   let unified = if ambient.unified { space.members } else { selected }
   let name = if options.profile != "" { options.profile } else if options.testing { "test" } else { "dev" }
@@ -211,12 +243,13 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
     space, features.resolve(space, unified, options.features)?,
     units.Goal(
       selected:, only: options.only, testing: options.testing, profile:,
-      incremental: incremental(config, ambient)?, target: tools.target, explicit_target: options.target != "",
-      keeps_debuginfo:,
+      incremental: incremental(config, ambient)?, target: tools.target, explicit_target: target != "",
+      keeps_debuginfo:, library:,
     ),
   )?
   check_compiler(tools.version, space, found)?
-  let capture = capture_document.document(tools, root, root, space.details, found.units, found.roots, profile.release, options.root_flags)?
+  let details = if library == null { space.details } else { space.details.extend(library.details) }
+  let capture = capture_document.document(tools, root, root, details, found.units, found.roots, profile.release, options.root_flags)?
   let decide = space.above.push(followed_cargo.record(Path(request.toolchain)))
   let sources = capture.sources.extend([capture_source.describe(file)? for file in decide])
   let looked_for = absent.extend([file.display() for file in space.above])

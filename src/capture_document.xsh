@@ -44,6 +44,7 @@ export type Compiler = {
   requested_target: Str,
   target: Str,
   linkers: Map[Str],
+  host_apart: Bool,
   runners: Map[List[Str]],
   target_rustflags: List[Str],
   config_env: Map[model.ConfigEnv],
@@ -196,8 +197,10 @@ pure chosen(tables: List[Map[Any]], name: Str, triple: Str) -> Result[Any, Error
   if given.is_empty() { "" } else { given[0] }
 }
 
-# What the configuration says for the target `triple`, whose compiler reports `cfgs`.
-pure target_settings(config: Map[Any], triple: Str, cfgs: List[Str]) -> Result[TargetSettings, Error] {
+# What the configuration and the variables in `settings` say for the target `triple`, whose compiler reports `cfgs`.
+pure target_settings(
+  config: Map[Any], triple: Str, cfgs: List[Str], settings: Map[Str],
+) -> Result[TargetSettings, Error] {
   let sections = (config.get("target") ?? {}).require(Map[Any])?
   var own: Map[Any] = {}
   var conditional: List[Map[Any]] = []
@@ -213,6 +216,20 @@ pure target_settings(config: Map[Any], triple: Str, cfgs: List[Str]) -> Result[T
     } else if platforms.applies(key, triple, cfgs)? {
       conditional += [table]
     }
+  }
+  let variable = f"CARGO_TARGET_{triple.upper().replace("-", with: "_").replace(".", with: "_")}"
+  if let Ok(linker) = settings.get(f"{variable}_LINKER") {
+    own["linker"] = linker
+  }
+  if let Ok(runner) = settings.get(f"{variable}_RUNNER") {
+    own["runner"] = runner
+  }
+  if let Ok(flags) = settings.get(f"{variable}_RUSTFLAGS") {
+    let configured = own.get("rustflags") ?? []
+    if configured is Str {
+      return Err(CaptureError.Unsupported(f"{variable}_RUSTFLAGS with flags for {triple} in Cargo's configuration that are no list"))
+    }
+    own["rustflags"] = configured.require(List[Str])?.extend(flags.words())
   }
   let tables = [own, @conditional]
   let flags = [word for table in tables for word in flag_words(table.get("rustflags") ?? [])?]
@@ -239,8 +256,47 @@ proc config_env(config: Map[Any]) [error] -> Result[Map[model.ConfigEnv], Error]
   entries
 }
 
-## The compiler flags that the environment gives one build, or null. Cargo then takes none from its configuration, also when they are empty.
-export proc environment_rustflags() -> Result[List[Str]?, Error] {
+## What the environment says about the compiler. `rustflags` are the flags for one build, or null; Cargo then takes none from its configuration, also when they are empty. `settings` are the variables that stand for a target or a value of its table in the configuration.
+export type Environment = {rustflags: List[Str]?, settings: Map[Str]}
+
+## The variables that go into `Environment.settings`.
+export const SETTINGS = rx"^CARGO_(BUILD_TARGET|TARGET_[A-Z0-9_]+_(LINKER|RUNNER|RUSTFLAGS)|HOST_LINKER|(UNSTABLE_)?TARGET_APPLIES_TO_HOST|UNSTABLE_HOST_CONFIG)$"
+
+# With all three, Cargo takes the linker for the host's units from CARGO_HOST_LINKER and not from the table of its triple.
+const HOST_SWITCHES = ["CARGO_UNSTABLE_TARGET_APPLIES_TO_HOST=true", "CARGO_TARGET_APPLIES_TO_HOST=false", "CARGO_UNSTABLE_HOST_CONFIG=true"]
+
+pure has_host_settings(settings: Map[Str]) -> Result[Bool, Error] {
+  let given = [f"{name}={value}" for {key: name, value} in settings if name.starts_with("CARGO_HOST_") or name.ends_with("_TO_HOST") or name == "CARGO_UNSTABLE_HOST_CONFIG"]
+  let missing = [switch for switch in HOST_SWITCHES if switch not in given]
+  if given.is_empty() or missing.is_empty() {
+    return ! given.is_empty()
+  }
+  Err(CaptureError.Unsupported(f"{given.join(" and ")} without {missing.join(" and ")}"))
+}
+
+## Read what the environment says about the compiler.
+export proc environment() -> Result[Environment, Error] {
+  var settings: Map[Str] = {}
+  for entry in env.entries()? {
+    let name = entry.name.utf8()?
+    continue when ! SETTINGS.matches(name)
+
+    let value = entry.value.utf8()?
+    if value == "" and ! name.ends_with("_RUSTFLAGS") {
+      return Err(CaptureError.Malformed(f"{name} is empty"))
+    }
+    settings[name] = value
+  }
+  let _ = has_host_settings(settings)?
+  Environment(rustflags: environment_rustflags()?, settings:)
+}
+
+## The target of a build whose arguments ask for `asked`, which is empty without `--target`.
+export pure requested(environment: Environment, asked: Str) -> Str {
+  if asked == "" { environment.settings.get("CARGO_BUILD_TARGET") ?? "" } else { asked }
+}
+
+proc environment_rustflags() -> Result[List[Str]?, Error] {
   if let Ok(encoded) = e"CARGO_ENCODED_RUSTFLAGS" {
     return if encoded == "" { [] } else { encoded.split("\u{1f}") }
   }
@@ -258,18 +314,18 @@ proc cfgs_of(rustc: Path, triple: Str, flags: List[Str]) -> Result[List[Str], Er
 }
 
 # The flags for `triple`. Those of the configuration can depend on a condition that they change themselves.
-proc flags_of(rustc: Path, triple: Str, config: Map[Any]) -> Result[List[Str], Error] {
-  let first = target_settings(config, triple, cfgs_of(rustc, triple, [])?)?.rustflags
-  let second = target_settings(config, triple, cfgs_of(rustc, triple, first)?)?.rustflags
+proc flags_of(rustc: Path, triple: Str, config: Map[Any], settings: Map[Str]) -> Result[List[Str], Error] {
+  let first = target_settings(config, triple, cfgs_of(rustc, triple, [])?, settings)?.rustflags
+  let second = target_settings(config, triple, cfgs_of(rustc, triple, first)?, settings)?.rustflags
   if first != second {
     return Err(CaptureError.Unsupported(f"compiler flags for {triple} that change which of them apply"))
   }
   first
 }
 
-## Ask the toolchain's compiler what a build for `requested` needs to know; an empty `requested` is a build without `--target`. `given` holds the flags of this one build, which replace those of the configuration.
+## Ask the toolchain's compiler what a build for `requested` needs to know; an empty `requested` is a build without `--target`. `given` is what the environment says about this one build.
 export proc compiler(
-  toolchain: Path, config: Map[Any], requested: Str, given: List[Str]?,
+  toolchain: Path, config: Map[Any], requested: Str, given: Environment,
 ) -> Result[Compiler, Error] {
   let rustc = toolchain / "bin/rustc"
   let version = run.text $rustc -vV
@@ -279,27 +335,37 @@ export proc compiler(
   let hosts = [line.replace("host: ", with: "") for line in version.lines() if line.starts_with("host: ")]
   let host = hosts[0]
   let target = if requested == "" { host } else { requested }
-  let target_rustflags = given ?? flags_of(rustc, target, config)?
+  let host_apart = has_host_settings(given.settings)?
+  if host_apart and requested == "" {
+    return Err(CaptureError.Unsupported("settings for the host in a build without --target"))
+  }
+  let target_rustflags = given.rustflags ?? flags_of(rustc, target, config, given.settings)?
   var split_debuginfo: Map[List[Str]] = {}
   var cfgs: Map[List[Str]] = {}
   var libdirs: Map[Str] = {}
   var rejected: Map[Str] = {}
   var linkers: Map[Str] = {}
   var runners: Map[List[Str]] = {}
-  for triple in set.from([host, target]) {
-    split_debuginfo[triple] = (run.text $rustc --target $triple -Z unstable-options --print split-debuginfo).lines()
-    libdirs[triple] = (run.text $rustc --target $triple --print target-libdir).trim()
-    let flags = if triple == target { target_rustflags } else { [] }
+  for platform in set.from(["", requested]) {
+    let triple = if platform == "" { host } else { platform }
+    split_debuginfo[platform] = (run.text $rustc --target $triple -Z unstable-options --print split-debuginfo).lines()
+    libdirs[platform] = (run.text $rustc --target $triple --print target-libdir).trim()
+    let flags = if platform == requested { target_rustflags } else { [] }
     let crate_types = [word for name in QUERIED_CRATE_TYPES for word in ["--crate-type", name]]
-    cfgs[triple] = cfgs_of(rustc, triple, flags)?
-    let {linker, runner, ..} = target_settings(config, triple, cfgs.get(triple)?)?
-    linkers[triple] = linker when linker != ""
-    runners[triple] = runner when ! runner.is_empty()
+    let reported = cfgs_of(rustc, triple, flags)?
+    cfgs[platform] = reported
+    let {linker, runner, ..} = if platform == "" and host_apart {
+      TargetSettings(linker: given.settings.get("CARGO_HOST_LINKER") ?? "", runner: [], rustflags: [])
+    } else {
+      target_settings(config, triple, reported, given.settings)?
+    }
+    linkers[platform] = linker when linker != ""
+    runners[platform] = runner when ! runner.is_empty()
     let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names < /dev/null
-    rejected[triple] = probe.stderr
+    rejected[platform] = probe.stderr
   }
   Compiler(
-    toolchain: toolchain.display(), version:, host:, requested_target: requested, target:, linkers:, runners:,
+    toolchain: toolchain.display(), version:, host:, requested_target: requested, target:, linkers:, host_apart:, runners:,
     target_rustflags:, config_env: config_env(config)?, split_debuginfo:, cfgs:, libdirs:, rejected:,
   )
 }
@@ -313,13 +379,12 @@ export proc document(
     return Err(CaptureError.Unsupported(f"compiler flags after '--' for {roots.len()} targets; they are for one"))
   }
   let impossible = {
-    [triple]: [name for name in QUERIED_CRATE_TYPES if f"unsupported crate type `{name}`" in printed]
-    for {key: triple, value: printed} in tools.rejected
+    [platform]: [name for name in QUERIED_CRATE_TYPES if f"unsupported crate type `{name}`" in printed]
+    for {key: platform, value: printed} in tools.rejected
   }
   for unit in units {
-    let triple = if unit.platform == "" { tools.host } else { unit.platform }
-    if false not in [name in impossible.get(triple)? for name in unit.target.crate_types] {
-      return Err(CaptureError.Unsupported(f"{unit.target.name} is a {unit.target.crate_types.join(" and ")}, which {triple} cannot produce"))
+    if false not in [name in impossible.get(unit.platform)? for name in unit.target.crate_types] {
+      return Err(CaptureError.Unsupported(f"{unit.target.name} is a {unit.target.crate_types.join(" and ")}, which {if unit.platform == "" { tools.host } else { unit.platform }} cannot produce"))
     }
   }
   let used = set.from([unit.package for unit in units])
@@ -344,6 +409,7 @@ export proc document(
     requested_target: tools.requested_target,
     workspace_root: workspace_root.display(),
     linkers: tools.linkers,
+    host_apart: tools.host_apart,
     runners: tools.runners,
     host_rustflags: if tools.requested_target == "" { tools.target_rustflags } else { [] },
     target_rustflags: tools.target_rustflags,

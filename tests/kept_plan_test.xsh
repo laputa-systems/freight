@@ -139,10 +139,10 @@ test a_plan_is_made_again_for_other_arguments_variables_and_toolchains { |ctx|
   follows(project, "no variable")?
   changes(project, "compiler flags of one build", [], ["RUSTFLAGS=-Cdebug-assertions=on"])?
   follows(project, "no compiler flags")?
-  for name in ["CARGO_PROFILE_DEV_LTO", "CARGO_BUILD_TARGET"] {
-    let refused = plan(project, [], [f"{name}=x"])?
-    test.ok(! refused.ok and name in refused.message, f"{name}: {refused.message}")?
-  }
+  changes(project, "a target for one build", [], ["CARGO_BUILD_TARGET=x86_64-unknown-linux-musl"])?
+  follows(project, "no target")?
+  let refused = plan(project, [], ["CARGO_PROFILE_DEV_LTO=x"])?
+  test.ok(! refused.ok and "CARGO_PROFILE_DEV_LTO" in refused.message, refused.message)?
 
   let config = project.root / ".cargo/config.toml"
   config.write(config.read_text()? + "\n[env]\nFREIGHT_FIXTURE_AMBIENT = \"configured\"\n")

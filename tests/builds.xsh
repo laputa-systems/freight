@@ -49,6 +49,18 @@ export proc fixture(ctx: TestContext, name: Str) -> Result[Project, Error] {
   project
 }
 
+## Let Cargo build the standard library without a network, from the crates that come with its sources.
+export proc with_standard_crates(project: Project) -> Result[Unit, Error] {
+  for crate in fs.children(capture_model.library(project.toolchain) / "vendor")? {
+    let copy = project.root / "vendor" / crate.name
+    continue when copy.exists()?
+
+    let _ = fs.copy_tree(crate.path, copy, parents: true)?
+  }
+  let config = project.root / ".cargo/config.toml"
+  config.write(rx"(?m)^registry = .*$".replace(config.read_text()?, with: "directory = \"vendor\""))
+}
+
 # With these every commit has the id that the fixture's lockfile names.
 const COMMITTED = {
   GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z", GIT_AUTHOR_NAME: "test", GIT_COMMITTER_NAME: "test",
@@ -112,7 +124,9 @@ proc described(
 
 ## Replace the directories of the planner's cache in `text` by those that Cargo builds the same packages in.
 export proc vendored(project: Project, text: Str) -> Result[Str, Error] {
-  var renamed = regex.compile(cache(project).display() + "/[0-9a-f]{64}/")?.replace(text, with: f"{project.root}/vendor/")
+  let library = capture_model.library(project.toolchain) / "vendor"
+  var renamed = regex.compile(cache(project).display() + "/[0-9a-f]{64}/")?
+    .replace(text.replace(library.display(), with: f"{project.root}/vendor"), with: f"{project.root}/vendor/")
   let checkouts = cargo_home(project) / "git/checkouts"
   return renamed when ! checkouts.exists()?
 
@@ -151,7 +165,7 @@ export proc workspace_command(project: Project, options: List[Str], arguments: L
 export proc test_command(project: Project, arguments: List[Str]) -> Result[List[Str], Error] {
   script("test.xsh", [
     "--project", project.root.display(), "--toolchain", project.toolchain.display(), "--target-dir",
-    target(project, "freight").display(), "--crates", cache(project).display(), "--offline", @arguments,
+    target(project, "freight").display(), "--crates", cache(project).display(), "--locked", "--offline", @arguments,
   ])?
 }
 

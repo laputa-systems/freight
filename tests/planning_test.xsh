@@ -360,7 +360,7 @@ test arguments_and_variables_that_change_a_build_are_not_ignored { |ctx|
   let refused = run.capture --text sh @command
   test.ok("the argument --example" in refused.stderr, refused.stderr)?
   let plain = builds.plan_command(project, [])?[1..]
-  for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_REGISTRIES_PRIVATE_INDEX", "CARGO_RESOLVER_FEATURE_UNIFICATION"] {
+  for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_RUSTFLAGS", "CARGO_HOST_LINKER", "CARGO_HOST_RUNNER", "CARGO_REGISTRIES_PRIVATE_INDEX", "CARGO_RESOLVER_FEATURE_UNIFICATION"] {
     let variables: Map[Str] = {}
     let answer = env (variables.set(name, "x")) {
       run.capture --text sh @plain
