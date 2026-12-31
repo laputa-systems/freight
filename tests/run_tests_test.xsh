@@ -142,11 +142,12 @@ pure order(records: List[Told]) -> List[Str] {
 test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   let arguments = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=panics) | test(=passes) | test(=expands) | test(=flaky) | test(sees_an_orphan)"]
+  # The tests of a program that is built early start early.
+  let build = builds.test_command(project, ["--no-run"])?[1..]
+  run sh @build
   test.eq(order(run_tests(project, arguments)?.records), ["panics", "passes", "flaky", "sees_an_orphan_end"], "nextest's order without a history")?
   test.eq(order(run_tests(project, arguments)?.records)[0..2], ["panics", "sees_an_orphan_end"], "a failure, then the longest")?
   builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "fn passes() {}", new: "fn passes() { assert!(true) }"))?
-  # Otherwise the build's own order counts too.
-  let build = builds.test_command(project, ["--no-run"])?[1..]
   run sh @build
   let unmatched = [@build, "-E", "binary(nope)"]
   test.eq((run.capture --text sh @unmatched).status.shell_code()?, 2, "a filter that matches nothing, also with --no-run")?
