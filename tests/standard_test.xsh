@@ -33,9 +33,11 @@ test the_standard_library_is_built_as_cargo_builds_it { |ctx|
   for script in [linker, host_linker] {
     script.write("#!/bin/sh\nexec cc \"$@\"\n", mode: 0o755)
   }
-  let name = f"CARGO_TARGET_{TARGET.upper().replace("-", with: "_")}"
+  # Linking needs a C library for the target, and only the host's is sure to be there.
+  let native = project.host
+  let name = f"CARGO_TARGET_{native.upper().replace("-", with: "_")}"
   let settings: Map[Str] = {
-    CARGO_BUILD_TARGET: TARGET, [f"{name}_LINKER"]: linker.display(), [f"{name}_RUSTFLAGS"]: "--cfg set_outside -Ctarget-feature=+crt-static",
+    CARGO_BUILD_TARGET: native, [f"{name}_LINKER"]: linker.display(), [f"{name}_RUSTFLAGS"]: "--cfg set_outside -Ctarget-feature=+crt-static",
     CARGO_UNSTABLE_TARGET_APPLIES_TO_HOST: "true", CARGO_TARGET_APPLIES_TO_HOST: "false", CARGO_UNSTABLE_HOST_CONFIG: "true",
     CARGO_HOST_LINKER: host_linker.display(),
   }
@@ -48,7 +50,7 @@ test the_standard_library_is_built_as_cargo_builds_it { |ctx|
   test.eq([theirs.exit_code, ours.exit_code], [0, 0], "both succeed")?
   test.ok("compile std 0.0.0" in recording.units_run(ours).join("\n"), "the library was compiled")?
   builds.same_runs(project, theirs, ours, "the standard library")?
-  let program = builds.target(project, "freight") / TARGET / "release/app"
+  let program = builds.target(project, "freight") / native / "release/app"
   run $program
 }
 
