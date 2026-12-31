@@ -15,6 +15,7 @@ export type Program = {
   command: List[Str],
   cwd: Path,
   env: Map[Bytes],
+  own_main: Bool,
 }
 
 ## A test of the program at this place in the list of programs.
@@ -26,10 +27,10 @@ export enum Ignored: Str { Skip = "default", Only = "only", Take = "all" }
 ## What a run takes. `skipped` counts the tests that it leaves out.
 export type Selection = {programs: List[Program], tests: List[Test], skipped: Int}
 
-## A selection, and the listings of the programs that had to be asked.
-export type Found = {selection: Selection, asked: Map[history.Listing]}
+## A selection, and the listings that were not known before.
+export type Found = {selection: Selection, new: Map[history.Listing]}
 
-type Answer = {listing: history.Listing, remembered: Bool}
+type Answer = {listing: history.Listing, known: Bool}
 
 # Variables of the runner itself, which a test must not see.
 const OWN = ["XSH_MODULE_PATH"]
@@ -53,7 +54,7 @@ export pure program(built: test_programs.Executable, ambient: Map[Bytes]) -> Pro
   let own = match built.kind { "lib" => ["--lib"], else => [f"--{built.kind}", built.target] }
   Program(
     id:, package: built.package, binary: built.target, selection: ["-p", built.package, @own], command: built.command,
-    cwd: Path(built.cwd), env: environment,
+    cwd: Path(built.cwd), env: environment, own_main: built.own_main,
   )
 }
 
@@ -88,13 +89,15 @@ proc state_of(program: Program) -> Result[Str, Error] {
 
 proc answer(program: Program, known: Map[history.Listing]) -> Result[Answer, Error] {
   let state = state_of(program)?
-  if let Ok(listing) = known.get(program.id) {
-    return Ok(Answer(listing:, remembered: true)) when listing.state == state
-  }
+  let before = known.get(program.id) ?? history.Listing(state: "", cases: [])
+  # Rustc's harness has the tests compiled in. Another main can read them from files that Freight does not know.
+  return Ok(Answer(listing: before, known: true)) when before.state == state and ! program.own_main
+
   let ignored = set.from(listed(program, ["--ignored"])?)
   let names = set.from([@listed(program, [])?, @[name for name in ignored]])
   let cases = [history.Case(name:, ignored: name in ignored) for name in [name for name in names] |> sort()]
-  Ok(Answer(listing: history.Listing(state:, cases:), remembered: false))
+  let listing = history.Listing(state:, cases:)
+  Ok(Answer(listing:, known: listing == before))
 }
 
 # Nextest's order, which a shard depends on: a package's library, its test programs, then the others by kind.
@@ -103,7 +106,7 @@ pure place(program: Program) -> Str {
   f"{program.package} {if own == "" { 0 } else if "/" in own { 2 } else { 1 }}{own}"
 }
 
-## Take the tests that the filter takes. With `names` a test must also contain one of them. Asks up to `jobs` programs at once for their tests, but none that is as `known` has it.
+## Take the tests that the filter takes. With `names` a test must also contain one of them. Asks up to `jobs` programs at once for their tests, but no program with rustc's harness that is as `known` has it.
 export proc select(
   programs: List[Program], filter: filterset.Filter, names: List[Str], ignored: Ignored, jobs: Int, known: Map[history.Listing],
 ) -> Result[Found, Error] {
@@ -115,11 +118,11 @@ export proc select(
   let answers = wanted |> par-map(jobs:) { |index| answer(ordered[index], known)? }
   var tests: List[Test] = []
   var skipped = 0
-  var asked: Map[history.Listing] = {}
+  var new: Map[history.Listing] = {}
   for at, index in wanted {
     let program = ordered[index]
-    let {listing, remembered} = answers[at]
-    asked[program.id] = listing when ! remembered
+    let {listing, known: unchanged} = answers[at]
+    new[program.id] = listing when ! unchanged
     for case in listing.cases {
       let subject = filterset.Subject(package: program.package, binary: program.binary, test: case.name)
       let state = match ignored { Skip => ! case.ignored, Only => case.ignored, Take => true }
@@ -131,5 +134,5 @@ export proc select(
       }
     }
   }
-  Found(selection: Selection(programs: ordered, tests:, skipped:), asked:)
+  Found(selection: Selection(programs: ordered, tests:, skipped:), new:)
 }

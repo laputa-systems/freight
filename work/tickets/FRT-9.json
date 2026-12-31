@@ -9,7 +9,7 @@
   "priority": "P1",
   "state": "open",
   "problem": "Fleet repositories depend on nextest for process isolation, time limits, retries, shards and JUnit. Freight can run no test.",
-  "recommendation": "`freight test` does this, and docs/roadmap.md has the results per workspace. Still to compare with nextest: the outcomes of Crabc in its container, those of XSH, and Tinyland once FRT-14 is done.",
+  "recommendation": "`freight test` does this, and docs/roadmap.md has the results per workspace. Still to compare with nextest: the outcomes of Crabc in its container, and Tinyland once FRT-14 is done.",
   "done_when": [
     "On the five qualification workspaces, the test inventory and each outcome equal those of pinned nextest.",
     "Fixtures cover a panic, an abort, a signal, a time limit, a child that outlives its test, an ignored test, a custom harness and a flaky test, and leave no process behind, also after a cancellation.",

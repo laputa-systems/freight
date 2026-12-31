@@ -106,27 +106,43 @@ test a_run_takes_what_its_arguments_select { |ctx|
   }
 }
 
-# Whether a run asks the program with its own main for its tests.
-proc asks(project: builds.Project, asked: Path, arguments: List[Str]) -> Result[Bool, Error] {
-  asked.remove()?
-  let done = run_tests(project, ["--list", "-E", "binary(custom)", @arguments])?
-  test.eq(done.records.len(), 2, done.stderr)?
-  asked.exists()?
+# The tests of a program after its remembered ones were replaced. The invented name shows that it was not asked.
+proc invented(project: builds.Project, history: Path) -> Result[List[Str], Error] {
+  with db = sqlite.open(history)? {
+    test.eq(db.execute("UPDATE listing SET cases = ? WHERE program = ?", [json.encode([{name: "invented", ignored: false}])?, "cases::failing"])?, 1)?
+  }?
+  listed(project, "failing")?
+}
+
+proc listed(project: builds.Project, binary: Str) -> Result[List[Str], Error] {
+  let done = run_tests(project, ["--list", "-E", f"binary(={binary})"])?
+  test.eq(done.code, 0, done.stderr)?
+  order(done.records)
 }
 
 test a_program_is_asked_for_its_tests_again_when_it_or_its_environment_changed { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
-  let asked = project.base / "asked"
   let history = builds.target(project, "freight") / ".freight/test-run/history.db"
-  env ({ASKED: asked.display()}) {
-    test.ok(asks(project, asked, [])?, "the first time")?
-    test.ok(! asks(project, asked, [])?, "nothing changed")?
-    env ({ANOTHER: "variable"}) { test.ok(asks(project, asked, [])?, "another environment")? }?
-    builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/custom.rs", old: "exit(3)", new: "exit(4)"))?
-    test.ok(asks(project, asked, [])?, "another program")?
-    history.write("not a database, but long enough to be taken for a damaged one")?
-    test.ok(asks(project, asked, [])?, "a damaged history")?
-    test.ok(! asks(project, asked, [])?, "the history that replaces it")?
+  let own = listed(project, "failing")?
+  test.ok("panics" in own, "the first time")?
+  test.eq(invented(project, history)?, ["invented"], "nothing changed")?
+  env ({ANOTHER: "variable"}) { test.eq(invented(project, history)?, own, "another environment")? }?
+  builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "exit(7)", new: "exit(8)"))?
+  test.eq(invented(project, history)?, own, "another program")?
+  history.write("not a database, but long enough to be taken for a damaged one")?
+  test.eq(listed(project, "failing")?, own, "a damaged history")?
+  test.eq(invented(project, history)?, ["invented"], "the history that replaces it")?
+
+  test.eq(listed(project, "custom")?, ["own::first", "own::second"], "a program with its own main")?
+  (project.root / "cases/more-tests").write("own::third: test\n")?
+  test.eq(listed(project, "custom")?, ["own::first", "own::second", "own::third"], "a file that this program reads")?
+
+  # Another writer keeps the run from remembering anything.
+  with db = sqlite.open(history)? {
+    let _ = db.execute("BEGIN IMMEDIATE")?
+    let done = run_tests(project, ["-E", "binary(=custom)"])?
+    test.eq(done.code, 100, f"a history that cannot be written: {done.stderr}")?
+    test.ok("database is locked" in done.stderr, f"exit {done.code}: {done.stderr}")?
   }?
 }
 

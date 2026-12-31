@@ -34,6 +34,7 @@ export type TestProgram = {
   root: Str,
   library_dirs: List[Str],
   scratch: Str,
+  own_main: Bool,
 }
 
 type Names = {hash: Str, dir: Str, task: Str}
@@ -45,6 +46,10 @@ const PIPELINED = ["lib", "rlib"]
 
 pure crate_name(target: model.Target) -> Str {
   target.name.replace("-", with: "_")
+}
+
+pure has_own_main(package: model.Package, unit: model.BuildUnit) -> Bool {
+  (if is_library(unit) { "lib" } else { f"{unit.target.kind[0]} {unit.target.name}" }) in package.own_main
 }
 
 pure is_script(unit: model.BuildUnit) -> Bool {
@@ -537,6 +542,7 @@ pure test_programs(
         root:,
         library_dirs: [root, @shared, capture.libdirs.get(triple)?],
         scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
+        own_main: has_own_main(package, unit),
       )
     }
   }
@@ -598,8 +604,7 @@ pure compile_task(
     yield @package.lints
     yield @check_words(unit.profile)
     if is_test(unit) {
-      let target = if is_library(unit) { "lib" } else { f"{unit.target.kind[0]} {unit.target.name}" }
-      yield @if target in package.own_main { ["--cfg", "test"] } else { ["--test"] }
+      yield @if has_own_main(package, unit) { ["--cfg", "test"] } else { ["--test"] }
     }
     for feature in unit.features {
       yield @["--cfg", f"feature=\"{feature}\""]

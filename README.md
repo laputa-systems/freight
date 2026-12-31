@@ -41,7 +41,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 
 The features, `--target` and `--offline` are the build's. The exit status is 0 when every test passed, 100 when one failed, 4 when there was none to run, 2 when an argument, a filter or a setting is refused, and 3 when the build or the run itself failed.
 
-A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run/history.db`.
+A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 
 A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
 

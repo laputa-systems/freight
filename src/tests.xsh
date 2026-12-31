@@ -2,8 +2,8 @@
 use graph
 use launch_model as launch
 
-## A test program and what Cargo would run it with, apart from the variables that this process has. `command` ends with the program.
-export type Executable = {package: Str, kind: Str, target: Str, command: List[Str], cwd: Str, env: Map[Str]}
+## A test program and what Cargo would run it with, apart from the variables that this process has. `command` ends with the program. `own_main` says that it does not use the test harness of rustc.
+export type Executable = {package: Str, kind: Str, target: Str, command: List[Str], cwd: Str, env: Map[Str], own_main: Bool}
 
 pure directory(search_path: Str) -> Str {
   let cut = search_path.split("=")
@@ -31,7 +31,7 @@ proc executable(program: graph.TestProgram, ambient: Str) -> Result[Executable, 
   env["LD_LIBRARY_PATH"] = [dir for dir in [@below, @program.library_dirs, ambient] if dir != ""].join(":")
   Executable(
     package: program.package, kind: program.kind, target: program.target, command: program.runner.push(program.executable),
-    cwd: program.cwd, env:,
+    cwd: program.cwd, env:, own_main: program.own_main,
   )
 }
 

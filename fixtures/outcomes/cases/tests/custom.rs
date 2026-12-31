@@ -3,13 +3,10 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |name: &str| arguments.iter().any(|argument| argument == name);
     if has("--list") {
-        // Tells a test of the runner that it was asked.
-        if let Ok(file) = std::env::var("ASKED") {
-            std::fs::write(file, "").unwrap();
-        }
         if !has("--ignored") {
             println!("own::first: test");
             println!("own::second: test");
+            print!("{}", std::fs::read_to_string("more-tests").unwrap_or_default());
         }
         return;
     }

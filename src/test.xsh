@@ -86,6 +86,13 @@ proc failures(file: Path) -> Result[List[Str], Error] {
   [name for name in set.from(file.read_text()?.lines())] |> sort
 }
 
+# What a run remembers only makes the next one faster, so not being able to is no failure.
+proc remember(file: Path, news: history.History) {
+  if let Err(problem) = history.store(file, news) {
+    eprint f"freight test: cannot write {file}: {problem.message}"
+  }
+}
+
 # Every wanted test in every round, and of these only the shard's.
 pure narrowed(found: discovery.Selection, request: test_arguments.Request, before: List[Str]) -> discovery.Selection {
   var tests: List[discovery.Test] = []
@@ -192,12 +199,12 @@ proc main(...argv: List[Str]) {
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }
   let filter = if let extra = asked { filterset.all_of([standing, extra]) } else { standing }
-  let remembered = history.load(state / "history.db")?
+  let remembered = history.load(state / "history.db")
   let found = discovery.select(
     [discovery.program(program, ambient) for program in programs], filter, request.names, request.ignored, threads,
     remembered.listings,
   )?
-  history.store(state / "history.db", history.History(listings: found.asked, times: {}))?
+  remember(state / "history.db", history.History(listings: found.new, times: {}))
   let once = narrowed(found.selection, request, before)
   if request.list {
     for index in range(once.tests.len()) {
@@ -211,7 +218,7 @@ proc main(...argv: List[Str]) {
     eprint "no tests to run"
     exit NO_TESTS
   }
-  let round = sorted_by_history(once, before, found.asked, remembered.times)
+  let round = sorted_by_history(once, before, found.new, remembered.times)
   let selection = {...round, tests: [test for _ in range(request.rounds) for test in round.tests]}
 
   let outputs = state / "output"
@@ -222,10 +229,6 @@ proc main(...argv: List[Str]) {
     selection, running.Limits(profile:, threads:, outputs:, failed: state / "failed", form: request.form, common: request.common),
   )?
   let nanoseconds = time.monotonic()? - started
-  history.store(
-    state / "history.db",
-    history.History(listings: {}, times: {[report.name(selection, result.index)]: result.nanoseconds for result in results}),
-  )?
 
   let totals = report.Totals(
     results:, skipped: selection.skipped, unstarted: selection.tests.len() - results.len(), nanoseconds:,
@@ -242,5 +245,9 @@ proc main(...argv: List[Str]) {
   if after != recorded {
     (state / "failed").write_atomic([f"{name}\n" for name in after].join(""))?
   }
+  remember(
+    state / "history.db",
+    history.History(listings: {}, times: {[report.name(selection, result.index)]: result.nanoseconds for result in results}),
+  )
   exit TESTS_FAILED when ! failed.is_empty()
 }

@@ -34,13 +34,11 @@ proc read(file: Path) -> Result[History, Error] {
 }
 
 ## What `file` remembers. A missing one remembers nothing, and a damaged one is removed.
-export proc load(file: Path) -> Result[History, Error] {
-  return Ok(NOTHING) when ! file.exists()?
-
+export proc load(file: Path) -> History {
   if let Ok(history) = read(file) {
-    return Ok(history)
+    return history
   }
-  file.remove()?
+  let _ = file.remove()
   NOTHING
 }
 
