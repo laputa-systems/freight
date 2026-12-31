@@ -98,6 +98,7 @@ test a_run_takes_what_its_arguments_select { |ctx|
     {arguments: ["-E", "package(answr) | test(flaky)"], message: "package(answr)"},
     {arguments: ["-E", "all() - binary(=x)"], message: "- binary(=x)"},
     {arguments: ["--bogus"], message: "--bogus"}, {arguments: ["--list=no"], message: "--list takes no value"}, {arguments: ["--profile", "nightly"], message: "profile.nightly"},
+    {arguments: ["-P", "ci", "--profile=default"], message: "--profile is given twice"},
   ] {
     let refused = run_tests(project, arguments)?
     test.eq(refused.code, 2, f"{arguments.join(" ")}: {refused.stderr}")?
@@ -119,10 +120,12 @@ test a_run_and_a_build_of_one_directory_take_turns { |ctx|
   test.eq(left_behind(project)?, [], "the first one's processes after the second one's build")?
   test.eq(wait handle?.shell_code()?, 100, "the first one's exit status")?
   let same = project.base / "same"
-  same.symlink(to: builds.target(project, "freight"))?
-  env ({FREIGHT_TESTING: builds.target(project, "freight").resolve()?.display()}) {
-    let inner = run_tests(project, ["--list", "--target-dir", same.display()])?
-    test.ok(inner.code != 0 and "a test cannot build" in inner.stderr, inner.stderr)?
+  let target = builds.target(project, "freight")
+  same.symlink(to: target)?
+  let nested = [if word == target.display() { same.display() } else { word } for word in builds.test_command(project, ["--list"])?[1..]]
+  env ({FREIGHT_TESTING: target.resolve()?.display()}) {
+    let inner = run.capture --text sh @nested
+    test.ok(! inner.status.ok and "a test cannot build" in inner.stderr, inner.stderr)?
   }?
 }
 
@@ -154,7 +157,7 @@ test a_test_that_passes_again_is_flaky { |ctx|
 test a_cancelled_run_leaves_nothing { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   test.eq(run_tests(project, ["--list"])?.code, 0, "the build works")?
-  for {signal, code} in [{signal: "TERM", code: 143}, {signal: "INT", code: 130}, {signal: "HUP", code: 129}, {signal: "QUIT", code: 131}] {
+  for {signal, number} in [{signal: "TERM", number: 15}, {signal: "INT", number: 2}, {signal: "HUP", number: 1}, {signal: "QUIT", number: 3}] {
     let command = builds.test_command(project, ["-E", "test(outlasts) | test(leaves) | test(=panics)"])?
     let failed = builds.target(project, "freight") / ".freight/test-run/failed"
     failed.remove()?
@@ -167,7 +170,7 @@ test a_cancelled_run_leaves_nothing { |ctx|
     }
     test.ok(started, "the tests run")?
     process.kill(handle.pid, signal:)?
-    test.eq(wait handle?.shell_code()?, code, f"{signal}: exit status")?
+    test.eq((wait handle?).signal_number()?, number, f"{signal}: what it died of")?
     test.eq(left_behind(project)?, [], f"{signal}: processes that outlived the run")?
     let again = run_tests(project, ["--failed", "--list"])?
     test.eq([record.test ?? "" for record in again.records], ["panics"], f"{signal}: what failed before")?

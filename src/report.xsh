@@ -224,5 +224,5 @@ export proc junit(selection: discovery.Selection, totals: Totals, file: Path) ->
     ]
   }
   file.parent().mkdir(parents: true)?
-  file.write([@lines, "</testsuites>", ""].join("\n"))?
+  file.write_atomic([@lines, "</testsuites>", ""].join("\n"))?
 }

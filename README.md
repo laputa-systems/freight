@@ -42,7 +42,7 @@ The features, `--target` and `--offline` are the build's. The exit status is 0 w
 
 A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
 
-When a test ends or reaches its time limit, Freight kills the test's process group. When the run ends or is cancelled, it kills everything else that the tests started, on Linux also a process in a session of its own. Until then a build of the same target directory waits, so that it cannot replace a program that is about to run. A test that starts Freight on that directory gets an error. The [differences from nextest](docs/differences.md#tests) are listed.
+When a test ends or reaches its time limit, Freight kills the test's process group. When the run ends or is cancelled, it kills everything else that the tests started, on Linux also a process in a session of its own. A cancelled run then dies by the signal that it got. Until then a build of the same target directory waits, so that it cannot replace a program that is about to run. A test that starts Freight on that directory gets an error. The [differences from nextest](docs/differences.md#tests) are listed.
 
 ## Build the tests
 

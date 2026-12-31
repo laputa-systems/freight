@@ -31,31 +31,38 @@ const USAGE = """
     --stress N                        run the selection N times
     --list, --no-run                  list the tests, or only build them
     --format json                     print one JSON object for each test
-    --project DIR, --toolchain DIR, --target-dir DIR, --wrapper PROGRAM, --build-jobs N
+    --project DIR, --toolchain DIR, --target-dir DIR, --wrapper PROGRAM, --build-jobs N   build with these
+
+  Ctrl-C kills the running tests and keeps the record for --failed.
+
+  example: freight test -p my-crate -E 'test(parses)' --no-fail-fast
   """
 
 # What ran before this program took over its process, such as a job of the shell that started it.
 let BEFORE = running.children()?
 
-on HUP [process, time, io, error] {
-  let _ = running.stop_all(BEFORE)
-  exit 129
+# Kill what the tests started. The run has its result already, so a failure is only reported.
+proc clean_up() [process, time, io, error] {
+  if let Err(problem) = running.stop_all(BEFORE) {
+    eprint f"freight test: could not look for what the tests left running: {problem.message}"
+  }
 }
 
-on INT [process, time, io, error] {
-  let _ = running.stop_all(BEFORE)
-  exit 130
+# Die by the signal itself, so that a caller sees a cancelled run and not a failed one.
+proc cancel(signal: Str) [process, time, io, error] {
+  eprint f"freight test: cancelled by SIG{signal}. Run again with --failed for what has failed so far."
+  clean_up()
+  process.set_signal_action(signal, "default")?
+  process.kill(process.current_pid()?, signal:)?
 }
 
-on QUIT [process, time, io, error] {
-  let _ = running.stop_all(BEFORE)
-  exit 131
-}
+on HUP [process, time, io, error] { cancel("HUP") }
 
-on TERM [process, time, io, error] {
-  let _ = running.stop_all(BEFORE)
-  exit 143
-}
+on INT [process, time, io, error] { cancel("INT") }
+
+on QUIT [process, time, io, error] { cancel("QUIT") }
+
+on TERM [process, time, io, error] { cancel("TERM") }
 
 proc toolchain_of(project: Path) -> Result[Path, Error] {
   cd (project) {
@@ -111,7 +118,7 @@ proc prepared(words: List[Str]) -> Result[Ready, Error] {
 }
 
 proc refuse(why: Str) {
-  eprint f"freight test: {why}"
+  eprint f"freight test: {why}\nSee freight test --help."
   exit REFUSED
 }
 
@@ -166,7 +173,7 @@ proc main(...argv: List[Str]) {
   }
   # From here on what a program leaves behind comes back to this process, and nothing stays when it ends.
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
-  defer { let _ = running.stop_all(BEFORE) }
+  defer { clean_up() }
   let filter = if let extra = asked { filterset.all_of([standing, extra]) } else { standing }
   let found = discovery.select(
     [discovery.program(program, ambient) for program in programs], filter, request.names, request.ignored, threads,

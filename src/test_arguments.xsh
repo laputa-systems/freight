@@ -43,6 +43,8 @@ const VALUED = [
   "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--profile", "-P", "-E", "--filterset",
   "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format",
 ]
+# Those that add up when they are given more than once.
+const ADDED = ["-E", "--filterset"]
 # The build's options that select packages and programs, and those that change how they are compiled.
 const SELECTING = ["-p", "--package", "--bin", "--test"]
 const COMPILING = ["--target", "--features", "-F"]
@@ -99,6 +101,7 @@ export pure whole_workspace(request: Request) -> Bool {
 ## Read the arguments. Those that Freight's builds know go to the build, a word without a dash is part of a test's name, and anything else is an error.
 export pure parse(words: List[Str]) -> Result[Request, Error] {
   var request = NONE
+  var given: List[Str] = []
   var index = 0
   while index < words.len() {
     let cut = words[index].split("=", maxsplit: 1)
@@ -135,6 +138,9 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
         }
         return Err(tables.PlanError.Malformed(f"{option} needs a value")) when value == ""
         if option in VALUED {
+          let full = match option { "-P" => "--profile", "-j" => "--test-threads", else => option }
+          return Err(tables.PlanError.Malformed(f"{full} is given twice")) when full in given
+          given += [full] when option not in ADDED
           request = with_value(request, option, value)?
           if option in REPEATED {
             request = {...request, common: [@request.common, option, value]}
