@@ -2,6 +2,7 @@
 use c_build as make
 use capture_model as model
 use launch_model as launch
+use profiles
 
 ## A capture that Freight cannot build.
 export error GraphError = Unsupported | Malformed
@@ -195,10 +196,9 @@ export pure lto_modes(units: List[model.BuildUnit], roots: List[Int]) -> Map[Str
 
 pure profile_dir(name: Str) -> Result[Str, Error] {
   match name {
-    "release" => Ok("release")
     "dev" => Ok("debug")
     "test" => Ok("debug")
-    else => Err(GraphError.Unsupported(f"profile '{name}'"))
+    else => if profiles.may_ask(name) { Ok(name) } else { Err(GraphError.Unsupported(f"profile '{name}'")) }
   }
 }
 
@@ -777,7 +777,7 @@ pure script_task(
   env["HOST"] = capture.host
   env["DEBUG"] = if unit.profile.debuginfo == "none" { "false" } else { "true" }
   env["OPT_LEVEL"] = unit.profile.opt_level
-  env["PROFILE"] = profile_dir(unit.profile.name)?
+  env["PROFILE"] = if capture.release { "release" } else { "debug" }
   env["RUSTC"] = f"{capture.toolchain}/bin/rustc"
   env["RUSTDOC"] = "rustdoc"
   env["RUSTC_WRAPPER"] = settings.wrapper

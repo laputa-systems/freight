@@ -5,6 +5,14 @@ use tables
 ## A profile's settings for one unit. A deferred value is Cargo's own choice, which it settles once it knows the other units.
 export type Settings = {profile: model.Profile, debuginfo_deferred: Bool, strip_deferred: Bool}
 
+## A profile of the workspace, with the tables of those that it inherits from below its own. `release` says that they start at Cargo's release profile and not at its dev profile.
+export type Chosen = {name: Str, release: Bool, table: Map[Any]}
+
+# Cargo refuses these as names, or they are directories that it uses itself.
+const RESERVED = ["bench", "build", "debug", "doc", "examples", "incremental", "deps", "package", "test", "tmp"]
+
+const NAME = rx"^[A-Za-z0-9_-]+$"
+
 const OVERRIDE_FIELDS = [
   "opt-level", "debug", "split-debuginfo", "strip", "debug-assertions", "overflow-checks", "incremental",
   "codegen-units", "codegen-backend",
@@ -14,8 +22,8 @@ const PROFILE_FIELDS = [
   "codegen-units", "codegen-backend", "lto", "panic", "rpath", "build-override", "package",
 ]
 
-pure initial(name: Str) -> model.Profile {
-  let development = name != "release"
+pure initial(name: Str, release: Bool) -> model.Profile {
+  let development = ! release
   model.Profile(
     name:, opt_level: if development { "0" } else { "3" }, lto: "false", codegen_backend: "", codegen_units: 0,
     debuginfo: if development { "2" } else { "none" }, split_debuginfo: "", debug_assertions: development,
@@ -107,7 +115,7 @@ pure own_table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map[An
   let both = joined(
     tables.table(tables.table(document, "profile")?, name)?, tables.table(tables.table(config, "profile")?, name)?,
   )?
-  tables.only(both, PROFILE_FIELDS, f"profile {name}")?
+  tables.only(both, if name in ["dev", "release", "test"] { PROFILE_FIELDS } else { PROFILE_FIELDS.push("inherits") }, f"profile {name}")?
   tables.only(tables.table(both, "build-override")?, OVERRIDE_FIELDS, f"profile {name}.build-override")?
   for {key, value} in tables.table(both, "package")? {
     tables.only(value.require(Map[Any])?, OVERRIDE_FIELDS, f"profile {name}.package.{key}")?
@@ -118,21 +126,32 @@ pure own_table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map[An
   both
 }
 
-## The table of the profile `name`, which is `dev`, `release` or `test`: the workspace's with the configuration's on top. `test` starts from `dev`.
-export pure table(document: Map[Any], config: Map[Any], name: Str) -> Result[Map[Any], Error] {
-  let own = own_table(document, config, name)?
-  return own when name != "test"
+## Whether a caller may ask for the profile `name`. `test` is only for what `cargo test` builds by itself.
+export pure may_ask(name: Str) -> Bool {
+  NAME.matches(name) and name not in RESERVED
+}
 
-  let base = own_table(document, config, "dev")?
-  joined(base, own)
+## The profile `name` of the workspace: its table and those that it inherits from, each with the configuration's on top. `test` inherits from `dev`.
+export pure chosen(document: Map[Any], config: Map[Any], name: Str) -> Result[Chosen, Error] {
+  var table = own_table(document, config, name)?
+  var seen = [name]
+  while seen[seen.len() - 1] not in ["dev", "release"] {
+    let last = seen[seen.len() - 1]
+    let base = if last == "test" { "dev" } else { tables.text(own_table(document, config, last)?, "inherits", missing: "")? }
+    return Err(tables.PlanError.Malformed(f"the profile {last} does not exist or does not say what it inherits from")) when base == ""
+    return Err(tables.PlanError.Malformed(f"the profile {name} inherits from itself")) when base in seen
+    table = joined(own_table(document, config, base)?, table)?
+    seen += [base]
+  }
+  Chosen(name:, release: seen[seen.len() - 1] == "release", table:)
 }
 
 ## The settings of a unit of the package `package` `version`. `on_host` is for units that only run during the build, `unwind` for those that must be able to unwind, and `incremental` is what the environment or the configuration says instead of the profile.
 export pure settings(
-  name: Str, table: Map[Any], package: Str, version: Str, member: Bool, local: Bool, on_host: Bool, unwind: Bool,
-  incremental: Bool?,
+  chosen: Chosen, package: Str, version: Str, member: Bool, local: Bool, on_host: Bool, unwind: Bool, incremental: Bool?,
 ) -> Result[Settings, Error] {
-  var found = overlaid(Settings(profile: initial(name), debuginfo_deferred: false, strip_deferred: true), table)?
+  let {name, release, table} = chosen
+  var found = overlaid(Settings(profile: initial(name, release), debuginfo_deferred: false, strip_deferred: true), table)?
   if on_host {
     found = {
       ...found,

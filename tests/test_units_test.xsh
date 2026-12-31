@@ -17,7 +17,8 @@ test plans_equal_cargo_for_what_cargo_test_builds { |ctx|
     ["--workspace"], RELEASE, [], ["--workspace", "--features", "app/extra"], ["-p", "app", "--all-features"],
     ["-p", "helper"], ["-p", "app", "--test", "runs_app"], ["--workspace", "--lib", "--bins"], ["-p", "app", "--tests"],
     ["-p", "app", "--bin", "untested-tool"], [@RELEASE, "--target", project.host],
-    ["--workspace", "--target", "aarch64-unknown-linux-musl"],
+    ["--workspace", "--target", "aarch64-unknown-linux-musl"], ["--workspace", "--profile", "fast"],
+    ["--workspace", "--profile", "checked", "--target", project.host],
   ]
   for arguments in cases {
     let _ = builds.same(project, arguments, arguments.join(" "), testing: true)?
@@ -35,6 +36,10 @@ test what_tests_can_ask_for_and_freight_cannot_do_is_an_error { |ctx|
     {edit: {name: "crate type of a test", file: "app/Cargo.toml", old: "harness = false", new: "harness = false\ncrate-type = [\"lib\"]"}, arguments: [], message: "the test own-loop of"},
     {edit: {name: "benchmark as a test", file: "app/Cargo.toml", old: "[dependencies]", new: "[[bench]]\nname = \"speed\"\ntest = true\n\n[dependencies]"}, arguments: [], message: "'test' in a benchmark"},
     {edit: none, arguments: ["--", "--nocapture"], message: "arguments after '--'"},
+    {edit: none, arguments: ["--profile", "absent"], message: "the profile absent does not exist"},
+    {edit: none, arguments: ["--profile", "debug"], message: "--profile debug"},
+    {edit: none, arguments: ["--release", "--profile", "fast"], message: "two profiles: release and fast"},
+    {edit: {name: "circle", file: "Cargo.toml", old: "[profile.fast]\ninherits = \"release\"", new: "[profile.fast]\ninherits = \"checked\""}, arguments: ["--profile", "fast"], message: "inherits from itself"},
     {edit: none, arguments: ["--test", "absent"], message: "which no selected package has"},
     {edit: {name: "no library", file: "own-main/Cargo.toml", old: "\n[lib]\nharness = false", new: "autolib = false\n\n[[bin]]\nname = \"own-main\"\npath = \"src/lib.rs\""}, arguments: ["-p", "own-main", "--lib"], message: "--lib, which no selected package has"},
   ]
@@ -70,12 +75,12 @@ test plans_for_tests_follow_edits { |ctx|
 
 test tests_are_built_as_cargo_builds_them { |ctx|
   # Each build starts empty: a recording names a unit only when the build ran it.
-  for targeted in [false, true] {
+  for {profile, targeted} in [{profile: "release", targeted: false}, {profile: "release", targeted: true}, {profile: "checked", targeted: false}] {
     let project = builds.fixture(ctx, "testing")?
     let arguments = if targeted { ["--features", "app/extra", "--target", project.host] } else { [] }
-    let label = f"tests {arguments.join(" ")}"
-    let theirs = builds.cargo(project, arguments, testing: true)?
-    let ours = builds.workspace(project, [@RELEASE, @arguments], options: ["--tests"])?
+    let label = f"tests {profile} {arguments.join(" ")}"
+    let theirs = builds.cargo(project, arguments, testing: true, profile:)?
+    let ours = builds.workspace(project, ["--profile", profile, "--workspace", @arguments], options: ["--tests"])?
     test.eq([theirs.exit_code, ours.exit_code], [0, 0], label)?
     test.eq([program for program in ours.programs.keys() if Path(program).name() == "cargo"], [], "cargo runs")?
     builds.same_runs(project, theirs, ours, label)?

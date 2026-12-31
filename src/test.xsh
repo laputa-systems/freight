@@ -28,6 +28,7 @@ const USAGE = """
     --failed                          run what failed last time
     --run-ignored only|all            run ignored tests
     --partition slice:INDEX/COUNT     run one of several shards
+    --release, --cargo-profile NAME   build with another of Cargo's profiles
     --profile NAME, --retries N, --test-threads N, --no-fail-fast, --failure-output WHEN   as in nextest
     --stress N                        run the selection N times
     --list, --no-run                  list the tests, or only build them

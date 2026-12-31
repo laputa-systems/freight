@@ -1,6 +1,7 @@
 ##! Runs Cargo once and writes the build it would do as a capture document. This is the only Freight program besides the recorder that starts Cargo.
 use capture_document
 use capture_model as model
+use profiles
 
 ## Input that Freight does not replay.
 error CaptureError = Unsupported | Malformed
@@ -183,8 +184,10 @@ cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args
 
   let requested = requested_target(own_args)?
   let tools = capture_document.compiler(toolchain, config, requested, capture_document.environment_rustflags()?)?
+  let workspace = toml.read(Path(metadata.workspace_root) / "Cargo.toml")?.require(Map[Any])?
+  let profile = profiles.chosen(workspace, config, units[raw_graph.roots[0]].profile.name)?
   let capture = capture_document.document(
-    tools, project, Path(metadata.workspace_root), metadata.packages, units, raw_graph.roots, root_flags,
+    tools, project, Path(metadata.workspace_root), metadata.packages, units, raw_graph.roots, profile.release, root_flags,
   )?
   capture_document.save(capture, out)?
 }
