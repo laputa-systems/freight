@@ -22,7 +22,7 @@ report, a failing command or a plan alone supplies no measurement.
 
 ## Run the tests
 
-From a workspace's root, `path/to/freight/freight test` builds the tests and runs each in a process of its own. It prints a summary and the failures. Settings come from the workspace's `.config/nextest.toml`.
+From a workspace's root, `path/to/freight/freight test` builds the tests and runs each in a process of its own. It prints a summary and the failures. Settings come from the workspace's `.config/nextest.toml`. This command runs on Linux only for now, because the XSH that Freight pins for macOS lacks `fs.open_file` with `create`.
 
 | Argument | Effect |
 | --- | --- |
