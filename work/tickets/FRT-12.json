@@ -7,7 +7,12 @@
   },
   "title": "Run doctests and select affected packages (T4)",
   "priority": "P2",
-  "state": "open",
+  "state": "closed",
+  "resolution": "done",
+  "completion": {
+    "revision": "61f0660eb3c51373991f58669d30c06858c9b407",
+    "verified": "tests/doctests_test.xsh and tests/affected_test.xsh pass; the examples of Crabc, Kache and XSH end as with cargo test --doc, and Forge and Stuff have none."
+  },
   "problem": "nextest does not run doctests, so a repository that has them needs Cargo as well. Every change runs every test.",
   "recommendation": "Run doctests through the toolchain's rustdoc in the same report. Start `--affected` at packages and their dependents, and select everything when a change cannot be placed. Follow the test phases in docs/roadmap.md.",
   "done_when": [
