@@ -95,7 +95,7 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
 }
 
 ## Run what is out of date in `target` with at most `jobs` tasks and compiler threads at once. With `only_plan` nothing runs.
-export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool, report_units = false) -> Result[Unit, Error] {
+export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool, report_units = false, quiet = false) -> Result[Unit, Error] {
   let tasks = plan.tasks
   forget_changed_env(tasks, graph.env_dir(settings))?
   if only_plan {
@@ -120,7 +120,7 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
   } else {
     execute(plan, jobs, pool, "")?
   }
-  print f"{tasks.len()} units are complete"
+  print f"{tasks.len()} units are complete" when ! quiet
 }
 
 proc execute(plan: graph.Plan, jobs: Int, pool: Path, events: Str) -> Result[Unit, Error] {
