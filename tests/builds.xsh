@@ -172,7 +172,7 @@ export proc capture(project: Project, arguments: List[Str]) -> Result[Unit, Erro
 
 ## Record a Cargo build of the project's present state. `selection` says which members it builds. With a `--` among the arguments it is `cargo rustc`, and with `testing` it is `cargo test --no-run`.
 export proc cargo(
-  project: Project, arguments: List[Str], selection: List[Str] = ["--workspace"], testing: Bool = false,
+  project: Project, arguments: List[Str], selection: List[Str] = ["--workspace"], testing: Bool = false, profile: Str = "release",
 ) -> Result[recording.Recording, Error] {
   let command = if testing { ["test", "--no-run"] } else if "--" in arguments { ["rustc"] } else { ["build"] }
   env ({
@@ -183,7 +183,7 @@ export proc cargo(
     CARGO_BUILD_JOBS: "4",
   }) {
     recording.record(project.base / "cargo.strace", project.root, [
-      (project.toolchain / "bin/cargo").display(), @command, "--locked", "--offline", "--release", @selection, @arguments,
+      (project.toolchain / "bin/cargo").display(), @command, "--locked", "--offline", "--profile", profile, @selection, @arguments,
     ])?
   }
 }

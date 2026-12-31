@@ -272,10 +272,10 @@ export proc compiler(
   )
 }
 
-## Put the document together for a build started in `project`. `packages` lists every locked package with a path and may list more than the units use. `root_flags` are extra compiler flags for the one unit that the build is for.
+## Put the document together for a build started in `project`. `packages` lists every locked package with a path and may list more than the units use. `release` says that the units' profile starts at Cargo's release profile. `root_flags` are extra compiler flags for the one unit that the build is for.
 export proc document(
   tools: Compiler, project: Path, workspace_root: Path, packages: List[PackageDetails], units: List[model.BuildUnit],
-  roots: List[Int], root_flags: List[Str],
+  roots: List[Int], release: Bool, root_flags: List[Str],
 ) -> Result[model.Capture, Error] {
   if ! root_flags.is_empty() and roots.len() != 1 {
     return Err(CaptureError.Unsupported(f"compiler flags after '--' for {roots.len()} targets; they are for one"))
@@ -313,6 +313,7 @@ export proc document(
     runners: tools.runners,
     host_rustflags: if tools.requested_target == "" { tools.target_rustflags } else { [] },
     target_rustflags: tools.target_rustflags,
+    release:,
     root_flags:,
     split_debuginfo: tools.split_debuginfo,
     cfgs: tools.cfgs,

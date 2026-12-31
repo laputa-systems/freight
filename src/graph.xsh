@@ -2,6 +2,7 @@
 use c_build as make
 use capture_model as model
 use launch_model as launch
+use profiles
 
 ## A capture that Freight cannot build.
 export error GraphError = Unsupported | Malformed
@@ -33,6 +34,7 @@ export type TestProgram = {
   root: Str,
   library_dirs: List[Str],
   scratch: Str,
+  own_main: Bool,
 }
 
 type Names = {hash: Str, dir: Str, task: Str}
@@ -44,6 +46,10 @@ const PIPELINED = ["lib", "rlib"]
 
 pure crate_name(target: model.Target) -> Str {
   target.name.replace("-", with: "_")
+}
+
+pure has_own_main(package: model.Package, unit: model.BuildUnit) -> Bool {
+  (if is_library(unit) { "lib" } else { f"{unit.target.kind[0]} {unit.target.name}" }) in package.own_main
 }
 
 pure is_script(unit: model.BuildUnit) -> Bool {
@@ -195,10 +201,9 @@ export pure lto_modes(units: List[model.BuildUnit], roots: List[Int]) -> Map[Str
 
 pure profile_dir(name: Str) -> Result[Str, Error] {
   match name {
-    "release" => Ok("release")
     "dev" => Ok("debug")
     "test" => Ok("debug")
-    else => Err(GraphError.Unsupported(f"profile '{name}'"))
+    else => if profiles.may_ask(name) { Ok(name) } else { Err(GraphError.Unsupported(f"profile '{name}'")) }
   }
 }
 
@@ -537,6 +542,7 @@ pure test_programs(
         root:,
         library_dirs: [root, @shared, capture.libdirs.get(triple)?],
         scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
+        own_main: has_own_main(package, unit),
       )
     }
   }
@@ -598,8 +604,7 @@ pure compile_task(
     yield @package.lints
     yield @check_words(unit.profile)
     if is_test(unit) {
-      let target = if is_library(unit) { "lib" } else { f"{unit.target.kind[0]} {unit.target.name}" }
-      yield @if target in package.own_main { ["--cfg", "test"] } else { ["--test"] }
+      yield @if has_own_main(package, unit) { ["--cfg", "test"] } else { ["--test"] }
     }
     for feature in unit.features {
       yield @["--cfg", f"feature=\"{feature}\""]
@@ -777,7 +782,7 @@ pure script_task(
   env["HOST"] = capture.host
   env["DEBUG"] = if unit.profile.debuginfo == "none" { "false" } else { "true" }
   env["OPT_LEVEL"] = unit.profile.opt_level
-  env["PROFILE"] = profile_dir(unit.profile.name)?
+  env["PROFILE"] = if capture.release { "release" } else { "debug" }
   env["RUSTC"] = f"{capture.toolchain}/bin/rustc"
   env["RUSTDOC"] = "rustdoc"
   env["RUSTC_WRAPPER"] = settings.wrapper

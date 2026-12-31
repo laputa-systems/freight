@@ -318,12 +318,12 @@ Each phase works end to end on a real workspace before the next one depends on i
 | Kache | The same 5,707 tests and outcomes |
 | Forge | The same 4,861 tests and outcomes. Three fail under both on that host |
 | Crabc | Open: its tests need its container's linker |
-| XSH | Open |
+| XSH | The same 6,404 tests and outcomes without the Graviola crates. 56 fail under both on that host |
 | Tinyland | Not possible yet (FRT-14) |
 
 Kache's warm suite took a median of 214 s with Freight and 231 s with nextest over five interleaved pairs. The host was busy, so only the order of the two says something. Freight used more CPU time in each pair. A warm run of one of Kache's tests took a median of 156 ms, and 149 ms with nextest.
 
-T2 keeps discovery by the digest of the executable and the environment that listing can read, and timings in a local SQLite file. Order: tests that failed last time, then those of changed packages, then the longest. Shards are balanced by predicted time, and a run without history still works.
+T2 keeps the tests of each program and the last time of each test in `TARGET/.freight/test-run/history.db`, a SQLite file. A program with rustc's test harness is asked again when its file, its command, its directory or its environment changed. A program with its own `main` is asked in every run, because it can read its tests from other files. The file counts as changed when its inode, size or times did: reading every program to compare digests would take longer than asking it. A run starts with the tests that failed last time, then those of changed programs, then the longest. Without a history, or with a damaged one, only the tests that failed last time come first. The rest is in nextest's order. Shards stay nextest's slices: balancing them by local times could give two machines shards that miss a test.
 
 T4 starts `--affected` at whole packages and their dependents. Running several qualified tests in one process stays an opt-in experiment: a benchmark has to show a gain, and no phase depends on it.
 

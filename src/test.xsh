@@ -1,6 +1,7 @@
 ##! Builds and runs a workspace's tests without Cargo and nextest.
 use discovery
 use filterset
+use history
 use nextest
 use planner
 use replay
@@ -27,6 +28,7 @@ const USAGE = """
     --failed                          run what failed last time
     --run-ignored only|all            run ignored tests
     --partition slice:INDEX/COUNT     run one of several shards
+    --release, --cargo-profile NAME   build with another of Cargo's profiles
     --profile NAME, --retries N, --test-threads N, --no-fail-fast, --failure-output WHEN   as in nextest
     --stress N                        run the selection N times
     --list, --no-run                  list the tests, or only build them
@@ -84,6 +86,13 @@ proc failures(file: Path) -> Result[List[Str], Error] {
   [name for name in set.from(file.read_text()?.lines())] |> sort
 }
 
+# What a run remembers only makes the next one faster, so not being able to is no failure.
+proc remember(file: Path, news: history.History) {
+  if let Err(problem) = history.store(file, news) {
+    eprint f"freight test: cannot write {file}: {problem.message}"
+  }
+}
+
 # Every wanted test in every round, and of these only the shard's.
 pure narrowed(found: discovery.Selection, request: test_arguments.Request, before: List[Str]) -> discovery.Selection {
   var tests: List[discovery.Test] = []
@@ -95,6 +104,21 @@ pure narrowed(found: discovery.Selection, request: test_arguments.Request, befor
     tests += [found.tests[index]]
   }
   {...found, tests: tests, skipped: found.skipped + found.tests.len() - tests.len()}
+}
+
+# Longer than any test, in nanoseconds.
+const FOREVER = 1000000000000000
+
+# The soonest news first: tests that failed last time, then those of programs that changed, then the longest, so that none of these is left over at the end. A test without a time can be long.
+pure sorted_by_history(
+  selection: discovery.Selection, before: List[Str], changed: Map[history.Listing], times: Map[Int],
+) -> discovery.Selection {
+  let ranked = range(selection.tests.len()) |> sort-by { |index|
+    let name = report.name(selection, index)
+    let rank = if name in before { 0 } else if selection.programs[selection.tests[index].program].id in changed { 1 } else { 2 }
+    rank * 2 * FOREVER - (times.get(name) ?? FOREVER)
+  }
+  {...selection, tests: [selection.tests[index] for index in ranked]}
 }
 
 type Ready = {request: test_arguments.Request, project: Path, profile: nextest.Profile, standing: filterset.Filter, asked: filterset.Filter?}
@@ -175,10 +199,13 @@ proc main(...argv: List[Str]) {
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }
   let filter = if let extra = asked { filterset.all_of([standing, extra]) } else { standing }
+  let remembered = history.load(state / "history.db")
   let found = discovery.select(
     [discovery.program(program, ambient) for program in programs], filter, request.names, request.ignored, threads,
+    remembered.listings,
   )?
-  let once = narrowed(found, request, before)
+  remember(state / "history.db", history.History(listings: found.new, times: {}))
+  let once = narrowed(found.selection, request, before)
   if request.list {
     for index in range(once.tests.len()) {
       let test = once.tests[index]
@@ -191,7 +218,8 @@ proc main(...argv: List[Str]) {
     eprint "no tests to run"
     exit NO_TESTS
   }
-  let selection = {...once, tests: [test for _ in range(request.rounds) for test in once.tests]}
+  let round = sorted_by_history(once, before, found.new, remembered.times)
+  let selection = {...round, tests: [test for _ in range(request.rounds) for test in round.tests]}
 
   let outputs = state / "output"
   outputs.remove()?
@@ -217,5 +245,9 @@ proc main(...argv: List[Str]) {
   if after != recorded {
     (state / "failed").write_atomic([f"{name}\n" for name in after].join(""))?
   }
+  remember(
+    state / "history.db",
+    history.History(listings: {}, times: {[report.name(selection, result.index)]: result.nanoseconds for result in results}),
+  )
   exit TESTS_FAILED when ! failed.is_empty()
 }

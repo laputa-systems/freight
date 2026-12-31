@@ -11,3 +11,18 @@ opt-level = 1
 
 [profile.release]
 lto = "thin"
+
+[profile.fast]
+inherits = "release"
+opt-level = 1
+
+[profile.release.package.helper]
+opt-level = 2
+
+[profile.checked]
+inherits = "fast"
+debug-assertions = true
+panic = "abort"
+
+[profile.checked.package.helper]
+debug = 1

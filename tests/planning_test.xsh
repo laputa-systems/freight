@@ -119,6 +119,7 @@ test plans_equal_cargo_for_xsh { |ctx|
   }
   test.ok(true in [unit.profile.incremental for unit in dev.units], "dev compiles incrementally")?
   let _ = builds.same(project, [@RELEASE, "--all-features", @host], "all features")?
+  let _ = builds.same(project, ["--profile", "dist", @host], "a profile that inherits from release")?
   let _ = builds.same(project, ["--workspace", "--target", AARCH64], "another platform")?
 }
 

@@ -40,7 +40,7 @@ const NONE = Request(
 )
 
 const VALUED = [
-  "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--profile", "-P", "-E", "--filterset",
+  "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--cargo-profile", "--profile", "-P", "-E", "--filterset",
   "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format",
 ]
 # Those that add up when they are given more than once.
@@ -78,6 +78,9 @@ pure with_value(before: Request, option: Str, value: Str) -> Result[Request, Err
     "--wrapper" => {...before, wrapper: value}
     "--crates" => {...before, crates: value}
     "--build-jobs" => {...before, jobs: number(option, value, 1)?}
+    "--cargo-profile" => {
+      ...before, build: [@before.build, "--profile", value], common: [@before.common, option, value],
+    }
     "--profile" => {...before, profile: value}
     "-P" => {...before, profile: value}
     "-E" => {...before, filters: before.filters.push(value)}

@@ -9,7 +9,7 @@
   "priority": "P2",
   "state": "open",
   "problem": "Listing starts every test binary on each run, and a run without timings cannot start long tests first or balance shards.",
-  "recommendation": "Key discovery by the executable's digest and the environment listing can read. Keep timings in a local SQLite file. Never keep a passing result as a reason to skip a test. Follow the test phases in docs/roadmap.md.",
+  "recommendation": "`freight test` does this, and docs/roadmap.md says how. Still open: paired warm runs that show the effect on suite time and on time to first failure. Shards stay nextest's slices, because local times can differ between machines and a test could then be in no shard.",
   "done_when": [
     "A warm run starts no unchanged binary to list it, and a changed binary or discovery environment lists it again.",
     "Damaged or absent history gives a correct run in the default order.",

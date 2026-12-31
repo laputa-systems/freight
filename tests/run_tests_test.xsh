@@ -106,6 +106,59 @@ test a_run_takes_what_its_arguments_select { |ctx|
   }
 }
 
+# The tests of a program after its remembered ones were replaced. The invented name shows that it was not asked.
+proc invented(project: builds.Project, history: Path) -> Result[List[Str], Error] {
+  with db = sqlite.open(history)? {
+    test.eq(db.execute("UPDATE listing SET cases = ? WHERE program = ?", [json.encode([{name: "invented", ignored: false}])?, "cases::failing"])?, 1)?
+  }?
+  listed(project, "failing")?
+}
+
+proc listed(project: builds.Project, binary: Str) -> Result[List[Str], Error] {
+  let done = run_tests(project, ["--list", "-E", f"binary(={binary})"])?
+  test.eq(done.code, 0, done.stderr)?
+  order(done.records)
+}
+
+test a_program_is_asked_for_its_tests_again_when_it_or_its_environment_changed { |ctx|
+  let project = builds.fixture(ctx, "outcomes")?
+  let history = builds.target(project, "freight") / ".freight/test-run/history.db"
+  let own = listed(project, "failing")?
+  test.ok("panics" in own, "the first time")?
+  test.eq(invented(project, history)?, ["invented"], "nothing changed")?
+  env ({ANOTHER: "variable"}) { test.eq(invented(project, history)?, own, "another environment")? }?
+  builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "exit(7)", new: "exit(8)"))?
+  test.eq(invented(project, history)?, own, "another program")?
+  history.write("not a database, but long enough to be taken for a damaged one")?
+  test.eq(listed(project, "failing")?, own, "a damaged history")?
+  test.eq(invented(project, history)?, ["invented"], "the history that replaces it")?
+
+  test.eq(listed(project, "custom")?, ["own::first", "own::second"], "a program with its own main")?
+  (project.root / "cases/more-tests").write("own::third: test\n")?
+  test.eq(listed(project, "custom")?, ["own::first", "own::second", "own::third"], "a file that this program reads")?
+
+  # Another writer keeps the run from remembering anything.
+  with db = sqlite.open(history)? {
+    let _ = db.execute("BEGIN IMMEDIATE")?
+    let done = run_tests(project, ["-E", "binary(=custom)"])?
+    test.eq(done.code, 100, f"a history that cannot be written: {done.stderr}")?
+    test.ok("database is locked" in done.stderr, f"exit {done.code}: {done.stderr}")?
+  }?
+}
+
+pure order(records: List[Told]) -> List[Str] {
+  [record.test ?? "" for record in records]
+}
+
+test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
+  let project = builds.fixture(ctx, "outcomes")?
+  let arguments = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=panics) | test(=passes) | test(=expands) | test(=flaky) | test(sees_an_orphan)"]
+  test.eq(order(run_tests(project, arguments)?.records), ["panics", "passes", "flaky", "sees_an_orphan_end"], "nextest's order without a history")?
+  test.eq(order(run_tests(project, arguments)?.records)[0..2], ["panics", "sees_an_orphan_end"], "a failure, then the longest")?
+  builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "fn passes() {}", new: "fn passes() { assert!(true) }"))?
+  test.eq(order(run_tests(project, arguments)?.records)[0..3], ["panics", "passes", "sees_an_orphan_end"], "a changed program before what takes long")?
+}
+
 test a_run_and_a_build_of_one_directory_take_turns { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   test.eq(run_tests(project, ["--list"])?.code, 0, "the build works")?

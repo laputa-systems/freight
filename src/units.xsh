@@ -15,8 +15,7 @@ export type Goal = {
   selected: List[Str],
   only: Filter,
   testing: Bool,
-  profile: Str,
-  profile_table: Map[Any],
+  profile: profiles.Chosen,
   incremental: Bool?,
   target: Str,
   explicit_target: Bool,
@@ -103,8 +102,8 @@ pure node(
 
 pure settings_for(known: Known, package: workspace.Package, purpose: Purpose) -> Result[profiles.Settings, Error] {
   profiles.settings(
-    known.goal.profile, known.goal.profile_table, package.manifest.name, package.manifest.version, package.member,
-    package.local, purpose.on_host, purpose.unwind, known.goal.incremental,
+    known.goal.profile, package.manifest.name, package.manifest.version, package.member, package.local, purpose.on_host,
+    purpose.unwind, known.goal.incremental,
   )
 }
 

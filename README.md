@@ -32,6 +32,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `--failed` | runs what has failed and not passed since, also in a cancelled run. It leaves out tests that a run did not get to. |
 | `--run-ignored only`, `--run-ignored all` | runs ignored tests |
 | `--partition slice:2/3` | runs the second of three shards |
+| `--release`, `--cargo-profile NAME` | builds with a profile of `Cargo.toml` other than `test` |
 | `--profile NAME`, `--retries N`, `--test-threads N`, `--no-fail-fast`, `--failure-output WHEN` | as in nextest |
 | `--stress N` | runs the selection N times |
 | `--list`, `--no-run` | lists the tests, or only builds them and prints the programs |
@@ -39,6 +40,8 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `--project DIR`, `--toolchain DIR`, `--target-dir DIR`, `--wrapper PROGRAM`, `--build-jobs N` | instead of the current directory, `rustc`'s toolchain, `target`, no compiler wrapper and one job for each processor |
 
 The features, `--target` and `--offline` are the build's. The exit status is 0 when every test passed, 100 when one failed, 4 when there was none to run, 2 when an argument, a filter or a setting is refused, and 3 when the build or the run itself failed.
+
+A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 
 A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
 

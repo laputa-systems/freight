@@ -13,10 +13,10 @@ use tables
 use units
 use workspace
 
-## The arguments of `cargo build` or, with `testing`, of `cargo test --no-run` that a plan depends on. `root_flags` are the compiler flags after `--`, as `cargo rustc` takes them.
+## The arguments of `cargo build` or, with `testing`, of `cargo test --no-run` that a plan depends on. `profile` is empty for the one that Cargo takes by itself. `root_flags` are the compiler flags after `--`, as `cargo rustc` takes them.
 export type Options = {
   testing: Bool,
-  release: Bool,
+  profile: Str,
   all_members: Bool,
   packages: List[Str],
   only: units.Filter,
@@ -36,7 +36,7 @@ export type Planned = {capture: model.Capture, inputs: inputs.Inputs?}
 
 ## Read the arguments of `cargo build` or, with `testing`, of `cargo test`. One that the planner does not know is an error.
 export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Error] {
-  var release = false
+  var asked: List[Str] = []
   var all_members = false
   var offline = false
   var target = ""
@@ -52,8 +52,8 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
     let word = cut[0]
     index += 1
     match word {
-      "--release" => { release = true }
-      "-r" => { release = true }
+      "--release" => { asked += ["release"] }
+      "-r" => { asked += ["release"] }
       "--workspace" => { all_members = true }
       "--offline" => { offline = true }
       "--all-features" => { all = true }
@@ -72,7 +72,7 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
           only = {...only, all_tests: true}
           continue
         }
-        if word not in ["--target", "--features", "-F", "--package", "-p", "--bin", "--test"] or (word == "--test" and ! testing) {
+        if word not in ["--target", "--profile", "--features", "-F", "--package", "-p", "--bin", "--test"] or (word == "--test" and ! testing) {
           return Err(tables.unsupported(f"the argument {word}"))
         }
         var value = ""
@@ -85,7 +85,10 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
         if value == "" {
           return Err(tables.PlanError.Malformed(f"{word} needs a value"))
         }
-        if word in ["--package", "-p"] {
+        if word == "--profile" {
+          return Err(tables.unsupported(f"--profile {value}")) when ! profiles.may_ask(value)
+          asked += [value]
+        } else if word in ["--package", "-p"] {
           packages += [value]
         } else if word == "--bin" {
           only = {...only, bins: only.bins.push(value)}
@@ -101,9 +104,10 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
       }
     }
   }
+  return Err(tables.PlanError.Malformed(f"two profiles: {asked.join(" and ")}")) when set.from(asked).len() > 1
   Arguments(
     options: Options(
-      testing:, release:, all_members:, packages:, only:, target:, features: features.Request(names:, all:, default:),
+      testing:, profile: if asked.is_empty() { "" } else { asked[0] }, all_members:, packages:, only:, target:, features: features.Request(names:, all:, default:),
       root_flags:,
     ),
     offline:,
@@ -175,17 +179,18 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let space = workspace.read(root, locked, unpacked, registries, {host: tools.host, target: tools.target, cfgs: tools.cfgs}, options.testing)?
   let selected = selection(space, options)?
   let unified = if ambient.unified { space.members } else { selected }
-  let profile = if options.release { "release" } else if options.testing { "test" } else { "dev" }
+  let name = if options.profile != "" { options.profile } else if options.testing { "test" } else { "dev" }
+  let profile = profiles.chosen(space.document, config, name)?
   let found = units.plan(
     space, features.resolve(space, unified, options.features)?,
     units.Goal(
-      selected:, only: options.only, testing: options.testing, profile:, profile_table: profiles.table(space.document, config, profile)?,
+      selected:, only: options.only, testing: options.testing, profile:,
       incremental: incremental(config, ambient)?, target: tools.target, explicit_target: options.target != "",
       keeps_debuginfo:,
     ),
   )?
   check_compiler(tools.version, space, found)?
-  let capture = capture_document.document(tools, root, root, space.details, found.units, found.roots, options.root_flags)?
+  let capture = capture_document.document(tools, root, root, space.details, found.units, found.roots, profile.release, options.root_flags)?
   let decide = space.above.push(followed_cargo.record(Path(request.toolchain)))
   let sources = capture.sources.extend([capture_source.describe(file)? for file in decide])
   let looked_for = absent.extend([file.display() for file in space.above])

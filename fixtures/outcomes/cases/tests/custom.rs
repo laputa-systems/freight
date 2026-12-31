@@ -6,6 +6,7 @@ fn main() {
         if !has("--ignored") {
             println!("own::first: test");
             println!("own::second: test");
+            print!("{}", std::fs::read_to_string("more-tests").unwrap_or_default());
         }
         return;
     }
