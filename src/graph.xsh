@@ -606,6 +606,11 @@ pure feature_words(package: model.Package, unit: model.BuildUnit) -> List[Str] {
   [@enabled, "--check-cfg", "cfg(docsrs,test)", "--check-cfg", f"cfg(feature, values({declared}))"]
 }
 
+# Where the build script of a unit's package wrote its files.
+pure script_output(units: List[model.BuildUnit], unit: model.BuildUnit, names: Map[Names]) -> Result[Map[Str], Error] {
+  {["OUT_DIR"]: names.get(f"{dependency.index}")?.dir + "/out" for dependency in unit.dependencies if is_run(units[dependency.index])}
+}
+
 # What tests the examples of each library that the build was asked for, as `cargo test --doc` does.
 pure doctests(
   capture: model.Capture, settings: Settings, names: Map[Names], modes: Map[Str], closures: Map[Closure], reach: Map[List[Str]],
@@ -656,7 +661,7 @@ pure doctests(
         arguments:,
         runner: [],
         cwd: compile_cwd(capture, package, unit),
-        env: base_env({...settings, config_env: {}}, package),
+        env: {...base_env({...settings, config_env: {}}, package), ...script_output(capture.units, unit, names)?},
         defaults: settings.config_env,
         scripts: [
           result_file(names.get(f"{entry}")?) for entry in closures.get(f"{index}")?.to_link
@@ -770,11 +775,7 @@ pure compile_task(
       env[entry.key] = entry.value
     }
   }
-  for dependency in unit.dependencies {
-    if is_run(units[dependency.index]) {
-      env["OUT_DIR"] = names.get(f"{dependency.index}")?.dir + "/out"
-    }
-  }
+  env = {...env, ...script_output(units, unit, names)?}
 
   let linked = link_outputs(unit, own)?
   let dir = artifact_dir(settings, unit.platform, unit.profile.name)?

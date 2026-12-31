@@ -44,3 +44,5 @@ pub struct Ways;
 /// noted::extra();
 /// ```
 pub fn extra() {}
+
+include!(concat!(env!("OUT_DIR"), "/generated.rs"));
