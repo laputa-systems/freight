@@ -23,6 +23,25 @@ export proc ambient_env() [env, error] -> Result[Map[Bytes], Error] {
   {[entry.name.utf8()?]: entry.value for entry in env.entries()?}
 }
 
+## Names the target directory whose tests are running, for a Freight that one of them starts.
+export const TESTING = "FREIGHT_TESTING"
+
+## The file whose lock a build of `target` holds, so that another waits. A test run holds it too, because a build would replace the programs that it runs. A test that builds the directory it runs from would wait for itself, so that is an error.
+export proc lock_file(target: Path) -> Result[Path, Error] {
+  let own = path.absolute(target)?.resolve_lenient()?
+  fail f"a test cannot build {own}, the target directory that it runs from" when (e"FREIGHT_TESTING" ?? "") == own.display()
+  let state = path.absolute(target)? / ".freight"
+  state.mkdir(parents: true)?
+  state / "lock"
+}
+
+## The variables of this process and the one that says to a test which target directory it runs from.
+export proc testing_env(target: Path) -> Result[Map[Bytes], Error] {
+  var ambient = ambient_env()?
+  ambient[TESTING] = bytes.from_text(path.absolute(target)?.resolve_lenient()?.display())
+  ambient
+}
+
 ## Where a build puts its results and how it starts compilers, before the variables of Cargo's configuration are added.
 export proc settings(target: Path, wrapper: Str) -> Result[graph.Settings, Error] {
   graph.Settings(
@@ -95,7 +114,7 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
 }
 
 ## Run what is out of date in `target` with at most `jobs` tasks and compiler threads at once. With `only_plan` nothing runs.
-export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool, report_units = false) -> Result[Unit, Error] {
+export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool, report_units = false, quiet = false) -> Result[Unit, Error] {
   let tasks = plan.tasks
   forget_changed_env(tasks, graph.env_dir(settings))?
   if only_plan {
@@ -120,7 +139,7 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
   } else {
     execute(plan, jobs, pool, "")?
   }
-  print f"{tasks.len()} units are complete"
+  print f"{tasks.len()} units are complete" when ! quiet
 }
 
 proc execute(plan: graph.Plan, jobs: Int, pool: Path, events: Str) -> Result[Unit, Error] {

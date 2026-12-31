@@ -1,0 +1,178 @@
+##! Runs each test in a process of its own and leaves nothing of it behind.
+use discovery
+use nextest
+use replay
+use report
+
+# One run of a test that has not ended. Times are readings of the monotonic clock in nanoseconds. `stop_at` is null for a test without a limit, and `warn_at` is when it is called slow next.
+type Active = {
+  index: Int, attempt: Int, handle: ProcessHandle, started: Int, warn_at: Int, stop_at: Int?, stopping: Bool, output: report.Output,
+}
+
+type Waiting = {index: Int, attempt: Int}
+
+## How to report the results: to a person, or as lines of JSON.
+export enum Form: Str { Human = "human", Json = "json" }
+
+## How to run a selection. `common` are the build's arguments, for the command that repeats a failure. `outputs` is an empty directory for what the tests print. The name of each test that fails is added to `failed` at once, so that a cancelled run has it too.
+export type Limits = {profile: nextest.Profile, threads: Int, outputs: Path, failed: Path, form: Form, common: List[Str]}
+
+# What a test gets to end by itself after TERM, as in nextest.
+const GRACE = 10s
+
+# How long an orphan can stay a zombie. A test can wait for a process that it has ended to disappear.
+const REAP_EVERY = 50ms
+
+const NANOSECONDS = 1000000
+
+pure nanoseconds(length: Duration) -> Int {
+  length / 1ms * NANOSECONDS
+}
+
+## The processes that this one has started, or taken over, and that have not ended.
+export proc children() [process, error] -> Result[List[Int], Error] {
+  let me = process.current_pid()?
+  [entry.pid for entry in process.list()? if entry.parent_pid == me and entry.status != "Z"]
+}
+
+# Whether a test started the process, which then has the tests' variables. It can have ended, and then nothing needs to be done.
+proc from_a_test(pid: Int) -> Bool {
+  let environment = Path(f"/proc/{pid}/environ").read_bytes() ?? b""
+  bytes.from_text(replay.TESTING + "=") in environment
+}
+
+## Kill every process that this one has started and that is still there, also one that left its test's process group. `before` are those that a shell started before it became this program. They stay, and so do orphans of theirs that come back to this process instead. Requires that orphans come back to this process.
+export proc stop_all(before: List[Int]) [process, time, io, error] {
+  let started = time.monotonic()?
+  while true {
+    let found = [pid for pid in children()? if pid not in before and (before.is_empty() or from_a_test(pid))]
+    return when found.is_empty()
+
+    if time.monotonic()? - started > nanoseconds(GRACE) {
+      eprint f"could not end these processes: {[f"{pid}" for pid in found].join(", ")}"
+      return
+    }
+    for pid in found {
+      # It can end by itself before this.
+      let _ = process.kill(pid, signal: "KILL")
+    }
+    time.sleep(1ms)
+  }
+}
+
+proc start(selection: discovery.Selection, limits: Limits, next: Waiting) -> Result[Active, Error] {
+  let test = selection.tests[next.index]
+  let program = selection.programs[test.program]
+  let output = report.Output(
+    stdout: limits.outputs / f"{next.index}.{next.attempt}.stdout", stderr: limits.outputs / f"{next.index}.{next.attempt}.stderr",
+  )
+  let command = [@program.command, "--exact", test.name, "--nocapture", @if test.ignored { ["--ignored"] } else { [] }]
+  let handle = spawn process.command_argv(
+    command[0], command, cwd: program.cwd, env: program.env, env_clear: true, stdin: p"/dev/null", stdout: output.stdout,
+    stderr: output.stderr,
+  )?
+  let started = time.monotonic()?
+  let profile = limits.profile
+  let stop_at: Int? = if let length = profile.stop_after { started + nanoseconds(length) } else { null }
+  Active(
+    index: next.index, attempt: next.attempt, handle:, started:, warn_at: started + nanoseconds(profile.slow_after), stop_at:,
+    stopping: false, output:,
+  )
+}
+
+pure due(active: Active) -> Int {
+  if let limit = active.stop_at {
+    return limit when limit < active.warn_at
+  }
+  active.warn_at
+}
+
+# Stop a test that is over its limit, or say that it is slow.
+proc remind(active: Active, now: Int, name: Str, profile: nextest.Profile, shown: Bool) -> Result[Active, Error] {
+  if let limit = active.stop_at {
+    if now >= limit {
+      # The test can end just now, and then there is no group.
+      let _ = unix.kill_process_group(active.handle.pid, if active.stopping { "KILL" } else { "TERM" })
+      return Ok({...active, stopping: true, stop_at: now + nanoseconds(GRACE)})
+    }
+  }
+  if now >= active.warn_at {
+    report.slow(name, now - active.started) when shown
+    return Ok({...active, warn_at: active.warn_at + nanoseconds(profile.slow_after)})
+  }
+  Ok(active)
+}
+
+proc remember(file: Path, name: Str) -> Result[Unit, Error] {
+  let open = fs.open_file(file, create: true)?
+  open.write_at(open.size()?, name + "\n")?
+  open.close()?
+}
+
+## Run the selected tests, tell `report` about each result, and return the results in the order they ended.
+export proc carry_out(selection: discovery.Selection, limits: Limits) -> Result[List[report.Ended], Error] {
+  let {profile, form, common} = limits
+  let shown = form == .Human
+  var results: List[report.Ended] = []
+  var again: List[Waiting] = []
+  var next = 0
+  var active: List[Active] = []
+  var stopped = false
+  while true {
+    while active.len() < limits.threads and ! stopped and (next < selection.tests.len() or ! again.is_empty()) {
+      if again.is_empty() {
+        active += [start(selection, limits, Waiting(index: next, attempt: 1))?]
+        next += 1
+      } else {
+        active += [start(selection, limits, again[0])?]
+        again = again[1..]
+      }
+    }
+    break when active.is_empty()
+
+    # What ended of the processes that this one adopted. The tests keep their status.
+    let _ = unix.reap_child_events()?
+    var nearest = time.monotonic()? + nanoseconds(REAP_EVERY)
+    for one in active {
+      nearest = due(one) when due(one) < nearest
+    }
+    let left = nearest - time.monotonic()?
+    let ended = process.wait_timeout([one.handle for one in active], time.millis(if left > 0 { left / NANOSECONDS + 1 } else { 0 }))?
+    let now = time.monotonic()?
+    if ended == null {
+      active = [
+        remind(one, now, report.name(selection, one.index), profile, shown)? for one in active
+      ]
+      continue
+    }
+    let one = active[ended.index]
+    active = [@active[0..ended.index], @active[ended.index + 1..]]
+    # What the test started and left in its group. Nothing is the usual case.
+    let _ = unix.kill_process_group(ended.pid, "KILL")
+    let failed = one.stopping or ! ended.status.ok
+    remember(limits.failed, report.name(selection, one.index))? when failed
+    if failed and one.attempt <= profile.retries {
+      report.failed_attempt(selection, one.index, one.attempt, profile.retries + 1) when shown
+      again += [Waiting(index: one.index, attempt: one.attempt + 1)]
+      continue
+    }
+    let result = report.Ended(
+      index: one.index, attempts: one.attempt, passed: ! failed, nanoseconds: now - one.started,
+      code: ended.status.exit_code() ?? null, signal: ended.status.signal_number() ?? null, timed_out: one.stopping,
+      slow: now - one.started >= nanoseconds(profile.slow_after), output: one.output,
+    )
+    if failed {
+      stopped = profile.fail_fast
+    } else {
+      one.output.stdout.remove()?
+      one.output.stderr.remove()?
+    }
+    if shown {
+      report.finished(selection, result, profile.failure_output, common)?
+    } else {
+      report.finished_json(selection, result, common)?
+    }
+    results += [result]
+  }
+  results
+}

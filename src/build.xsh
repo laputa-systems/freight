@@ -31,8 +31,7 @@ cli main(capture_file: Path, target_dir: Path, jobs: Int = 4, wrapper = "", plan
   }
   let target = path.absolute(target_dir)?
   let state = target / ".freight"
-  state.mkdir(parents: true)?
-  let _lock = fs.lock(state / "lock")?
+  let _lock = fs.lock(replay.lock_file(target)?)?
   let settings = replay.settings(target, wrapper)?
   let key = replay.key(json.encode(capture_source.describe(path.absolute(capture_file)?)?)?, settings)?
   let known = kept.load(state / "plan", key)

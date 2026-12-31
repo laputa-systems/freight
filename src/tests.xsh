@@ -35,15 +35,19 @@ proc executable(program: graph.TestProgram, ambient: Str) -> Result[Executable, 
   )
 }
 
-## Write what `programs` need to run into `out`, and print the path of each. The build must be complete.
-export proc list(programs: List[graph.TestProgram], out: Path) -> Result[Unit, Error] {
+## What `programs` need to run. The build must be complete.
+export proc executables(programs: List[graph.TestProgram]) -> Result[List[Executable], Error] {
   let ambient = e"LD_LIBRARY_PATH" ?? ""
-  let found = [executable(program, ambient)? for program in programs]
   for dir in set.from([program.scratch for program in programs if program.scratch != ""]) {
     Path(dir).mkdir(parents: true)?
   }
-  out.write_atomic(json.encode(found)? + "\n")
-  for program in programs {
-    print f"test {program.package} {program.kind} {program.target}: {program.executable}"
+  [executable(program, ambient)? for program in programs]
+}
+
+## Write what `programs` need to run into `out`, and print the path of each.
+export proc list(programs: List[Executable], out: Path) -> Result[Unit, Error] {
+  out.write_atomic(json.encode(programs)? + "\n")
+  for {package, kind, target, command} in programs {
+    print f"test {package} {kind} {target}: {command[command.len() - 1]}"
   }
 }

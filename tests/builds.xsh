@@ -101,6 +101,14 @@ export proc workspace_command(project: Project, options: List[Str], arguments: L
   ])?
 }
 
+## The command that builds the project's tests and runs them, without Cargo and without a network.
+export proc test_command(project: Project, arguments: List[Str]) -> Result[List[Str], Error] {
+  script("test.xsh", [
+    "--project", project.root.display(), "--toolchain", project.toolchain.display(), "--target-dir",
+    target(project, "freight").display(), "--crates", cache(project).display(), "--offline", @arguments,
+  ])?
+}
+
 ## Record a build that Freight plans itself.
 export proc workspace(
   project: Project, arguments: List[Str], options: List[Str] = [],

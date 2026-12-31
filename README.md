@@ -4,7 +4,7 @@ Freight builds the fleet's Rust projects without running Cargo. It is written in
 
 Projects keep their `Cargo.toml` and `Cargo.lock`. Freight plans the compiler runs, [Buildlib](https://github.com/laputa-systems/buildlib) executes them, and [Forge](https://github.com/laputa-systems/forge) or rustc with LLVM compiles. [Kache](https://github.com/joshuarli/kache) caches the results.
 
-**State:** an experiment. It builds Forge's tool, Kache and XSH correctly from a plan that Cargo makes, and builds XSH as fast as Cargo with Kache does. Making that plan without Cargo is the work in progress. Nothing depends on Freight yet, and Cargo remains the fleet's build tool. `freight test`, which will replace `cargo test` and nextest, is [in progress](docs/roadmap.md#tests-replacing-cargo-test-and-nextest): Freight builds the test programs but does not run them yet. The [roadmap](docs/roadmap.md) has the measurements and the next steps.
+**State:** an experiment. It builds Forge's tool, Kache and XSH correctly from a plan that Cargo makes, and builds XSH as fast as Cargo with Kache does. Making that plan without Cargo is the work in progress. Nothing depends on Freight yet, and Cargo remains the fleet's build tool. `freight test` builds a workspace's tests and runs them as nextest does, and the [roadmap](docs/roadmap.md#tests-replacing-cargo-test-and-nextest) says what is left before it replaces `cargo test` and nextest. The [roadmap](docs/roadmap.md) also has the measurements and the next steps.
 
 ## Observe a build
 
@@ -19,6 +19,30 @@ cache hit, so these counts cannot establish backend execution or cache hits.
 Use a separate diagnostic run from the same restored inputs for each timed
 run. Count both invocations when building two packages in sequence. A missing
 report, a failing command or a plan alone supplies no measurement.
+
+## Run the tests
+
+From a workspace's root, `path/to/freight/freight test` builds the tests and runs each in a process of its own. It prints a summary and the failures. Settings come from the workspace's `.config/nextest.toml`. This command runs on Linux only for now, because the XSH that Freight pins for macOS lacks `fs.open_file` with `create`.
+
+| Argument | Effect |
+| --- | --- |
+| `-p PKG`, `--workspace`, `--lib`, `--bins`, `--tests`, `--test NAME`, `--bin NAME` | builds and runs these only |
+| `NAME` | runs tests whose name contains it |
+| `-E FILTER` | runs what a [nextest filter](https://nexte.st/docs/filtersets/) of `package()`, `binary()` and `test()` takes; with several `-E`, what any of them takes |
+| `--failed` | runs what has failed and not passed since, also in a cancelled run. It leaves out tests that a run did not get to. |
+| `--run-ignored only`, `--run-ignored all` | runs ignored tests |
+| `--partition slice:2/3` | runs the second of three shards |
+| `--profile NAME`, `--retries N`, `--test-threads N`, `--no-fail-fast`, `--failure-output WHEN` | as in nextest |
+| `--stress N` | runs the selection N times |
+| `--list`, `--no-run` | lists the tests, or only builds them and prints the programs |
+| `--format json` | prints one JSON object for each test and one for the summary |
+| `--project DIR`, `--toolchain DIR`, `--target-dir DIR`, `--wrapper PROGRAM`, `--build-jobs N` | instead of the current directory, `rustc`'s toolchain, `target`, no compiler wrapper and one job for each processor |
+
+The features, `--target` and `--offline` are the build's. The exit status is 0 when every test passed, 100 when one failed, 4 when there was none to run, 2 when an argument, a filter or a setting is refused, and 3 when the build or the run itself failed.
+
+A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
+
+When a test ends or reaches its time limit, Freight kills the test's process group. When the run ends or is cancelled, it kills everything else that the tests started, on Linux also a process in a session of its own. A cancelled run then dies by the signal that it got. Until then a build of the same target directory waits, so that it cannot replace a program that is about to run. A test that starts Freight on that directory gets an error. The [differences from nextest](docs/differences.md#tests) are listed.
 
 ## Build the tests
 

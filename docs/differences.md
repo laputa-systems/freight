@@ -44,3 +44,12 @@ Nothing else differs. Shown with Crabc for x86-64 musl, release, 26 units:
 - A package can come from crates.io, a registry with a sparse index, a directory, or an entry of `[patch.crates-io]` that names one of the last two. A git source, a patch of anything else and a registry without a sparse index are errors that name it. Buildlib fetches only from crates.io and the fleet's registry.
 - Freight does not compile incrementally. A plan with such units, as Cargo's dev profile asks for unless it says `incremental = false`, can be read and compared, but building it is an error that names the package.
 - Freight's compiles do not reuse Kache entries that Cargo's compiles stored, or the reverse, because the `-C metadata` values differ.
+
+## Tests
+
+`freight test` finds the tests that cargo-nextest 0.9.146 finds, under the same names, and starts each the same way. These things differ:
+
+- A passing test prints no line. The summary has another layout.
+- It kills what a test leaves behind. Nextest reports such a test as leaky only when it holds the output open, and lets the processes run.
+- `--partition` takes `slice:` only, and `-E` takes `package()`, `binary()`, `test()`, `all()` and `none()` with `=`, `~` and `/regex/`. Another filter, a glob, or an unknown setting in the profile in use or in `default` is an error that names it. A filter whose `package()` or `binary()` matches nothing is an error too. Freight looks only at the programs that the arguments build, so `-p a -E 'package(b)'` is one; for the profile's `default-filter` it looks only with `--workspace`.
+- `NEXTEST` and `NEXTEST_EXECUTION_MODE` are set. The other `NEXTEST_` variables, such as the run's ID and the profile, are not. Freight does not read those that change nextest's settings, such as `NEXTEST_RETRIES`. `FREIGHT_TESTING` names the target directory.
