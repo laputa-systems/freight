@@ -35,6 +35,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `--run-ignored only`, `--run-ignored all` | runs ignored tests |
 | `--partition slice:2/3` | runs the second of three shards |
 | `--release`, `--cargo-profile NAME` | builds with a profile of `Cargo.toml` other than `test` |
+| `-Z build-std=CRATES`, `-Z build-std-features=FEATURES` | builds the standard library too, as Cargo does. It needs `--target`. |
 | `--profile NAME`, `--retries N`, `--test-threads N`, `--no-fail-fast`, `--failure-output WHEN` | as in nextest |
 | `--stress N` | runs the selection N times |
 | `--list`, `--no-run` | lists the tests, or only builds them and prints the programs |

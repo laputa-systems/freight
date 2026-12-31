@@ -38,6 +38,7 @@ const USAGE = """
     --run-ignored only|all            run ignored tests
     --partition slice:INDEX/COUNT     run one of several shards
     --release, --cargo-profile NAME   build with another of Cargo's profiles
+    -Z build-std[=CRATES] [-Z build-std-features=FEATURES]   build the standard library too, with --target
     --profile NAME, --retries N, --test-threads N, --no-fail-fast, --failure-output WHEN   as in nextest
     --stress N                        run the selection N times
     --list, --no-run                  list the tests, or only build them

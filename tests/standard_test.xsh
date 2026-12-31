@@ -59,6 +59,9 @@ test what_cannot_be_built_with_the_standard_library_is_an_error { |ctx|
     {arguments: ["--target", TARGET, "-Z", "build-std=nothing"], message: "build-std=nothing, which the standard library does not have"},
     {arguments: ["-Zpanic-abort-tests"], message: "the argument -Z panic-abort-tests"},
   ]
+  let examples = builds.test_command(project, ["--doc", "--target", TARGET, "-Z", "build-std"])?[1..]
+  let refused = run.capture --text sh @examples
+  test.ok(! refused.status.ok and "--doc with -Z build-std" in refused.stderr, refused.stderr)?
   for {arguments, message} in refusals {
     let command = builds.plan_command(project, arguments)?[1..]
     let planned = run.capture --text sh @command

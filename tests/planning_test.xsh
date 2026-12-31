@@ -367,4 +367,8 @@ test arguments_and_variables_that_change_a_build_are_not_ignored { |ctx|
     }?
     test.ok(! answer.status.ok and name in answer.stderr, f"{name}: {answer.stderr}")?
   }
+  let linker = f"CARGO_TARGET_{project.host.upper().replace("-", with: "_")}_LINKER"
+  let nameless: Map[Str] = {[linker]: ""}
+  let answer = env (nameless) { run.capture --text sh @plain }
+  test.ok(! answer.status.ok and f"{linker} is empty" in answer.stderr, answer.stderr)?
 }

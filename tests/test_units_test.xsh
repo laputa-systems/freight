@@ -114,6 +114,8 @@ proc starts(dir: Path) -> Result[Map[List[Str]], Error] {
   {[entry.name]: entry.path.read_text()?.lines() for entry in fs.children(dir)?}
 }
 
+type Way = {edit: Str, given: Map[Str]}
+
 test tests_run_with_what_cargo_gives_them { |ctx|
   let project = builds.fixture(ctx, "testing")?
   let record = project.base / "record.sh"
@@ -161,5 +163,19 @@ test tests_run_with_what_cargo_gives_them { |ctx|
     ]
     let freight_lines = [hash.replace(line, with: "HASH") for line in found.get(key)? if line.split("=")[0] not in own]
     test.eq(freight_lines, cargo_lines, key)?
+  }
+
+  let variable = f"CARGO_TARGET_{project.host.upper().replace("-", with: "_")}_RUNNER"
+  let ways: List[Way] = [
+    {edit: f"\n[target.{project.host}]\nrunner = [\"{record}\", \"{ours}\"]\n", given: {}},
+    {edit: "", given: {[variable]: f"{record} {ours}"}},
+  ]
+  for {edit, given} in ways {
+    config.write(settings + edit)
+    let again = env (given) { run.capture --text sh @command }
+    test.ok(again.status.ok, again.stderr)?
+    for program in json.read(list)?.require(List[test_programs.Executable])? {
+      test.eq(program.command[0..2], [record.display(), ours.display()], f"{program.target}: {program.command.join(" ")}")?
+    }
   }
 }

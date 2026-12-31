@@ -10,7 +10,7 @@
   "state": "closed",
   "resolution": "done",
   "completion": {
-    "revision": "8212f101587dfe56d93ff5eeebb10fa8d851c52b",
+    "revision": "d147df5af10b2ff7f16c7bbbdedc8be507695854",
     "verified": "Tinyland's planned test units (222) equal Cargo's, also after an edit to a dev-dependency, to features and to a profile. Its 774 tests end as under nextest."
   },
   "problem": "Tinyland takes `img` and `kbvm` from git at pinned commits, and at least nine other repositories, Stuff among them, have git dependencies. The planner refused git sources, so their plans could not be compared with Cargo's.",
