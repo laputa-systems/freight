@@ -7,7 +7,12 @@
   },
   "title": "Build the standard library with the workspace",
   "priority": "P2",
-  "state": "open",
+  "state": "closed",
+  "resolution": "done",
+  "completion": {
+    "revision": "48b62e33cd58cf8762c226f187656665a5343d85",
+    "verified": "Plans equal Cargo's for fz, srv, tm, e, jaq and fd. fz and srv built through crabc_cargo.xsh have Cargo's linkage receipt except for the program's own digest, and the linker got the same inputs in the same order."
+  },
   "problem": "Repositories that link Crabc build with `-Z build-std` and set `CARGO_TARGET_<TRIPLE>_LINKER` and `_RUSTFLAGS` through Buildlib's `crabc_cargo.xsh`. Freight refuses both, so none of them can build or test their released configuration with it.",
   "recommendation": "Plan the standard library's units from the toolchain's `rust-src` as Cargo does, and accept the variables that `crabc_cargo.xsh` sets. Compare the unit graphs of fz and srv first; they are small.",
   "done_when": [

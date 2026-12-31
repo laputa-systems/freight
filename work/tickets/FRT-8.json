@@ -7,7 +7,12 @@
   },
   "title": "Plan and build test binaries without Cargo (T0)",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
+  "resolution": "done",
+  "completion": {
+    "revision": "8212f101587dfe56d93ff5eeebb10fa8d851c52b",
+    "verified": "docs/roadmap.md lists the comparison for all five workspaces: planned units equal those of cargo test --no-run --unit-graph, also after the three edits. Kache's 104 test programs were built under a tracer with no cargo among the started programs."
+  },
   "problem": "The planner makes build units only, so every fleet test job still needs Cargo to compile its tests.",
   "recommendation": "Add test-mode units for libraries, binaries and integration tests, with dev-dependencies and the test profiles. Refuse benches and examples by name until a fleet workspace needs them. Follow the test phases in docs/roadmap.md.",
   "done_when": [
