@@ -1,0 +1,13 @@
+[workspace]
+members = ["app"]
+exclude = ["repositories"]
+resolver = "2"
+
+[workspace.dependencies]
+lone = { git = "https://example.com/lone", branch = "main", default-features = false }
+
+[patch.crates-io]
+swapped = { git = "https://example.com/many", rev = "31d664e3bb9e1258613038aa044e542ba68e06b2" }
+
+[profile.dev]
+incremental = false

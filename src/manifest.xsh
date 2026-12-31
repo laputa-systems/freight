@@ -6,7 +6,7 @@ use tables
 ## Which kind of table a dependency comes from.
 export enum Kind { Normal, Build, Dev }
 
-## A dependency as one table of a manifest declares it. `name` is its name in that table. `path` is a directory, or empty for a package that comes from `source`, written as a lockfile writes it.
+## A dependency as one table of a manifest declares it. `name` is its name in that table. `path` is a directory, or empty for a package that comes from `source`, written as a lockfile writes it but without the commit of a git source.
 export type Requirement = {
   name: Str,
   package: Str,
@@ -58,7 +58,7 @@ const PACKAGE_FIELDS = [
   "name", "version", "edition", "rust-version", "authors", "description", "documentation", "readme", "homepage",
   "repository", "license", "license-file", "keywords", "categories", "build", "links", "exclude",
   "include", "publish", "metadata", "default-run", "autolib", "autobins", "autoexamples", "autotests", "autobenches",
-  "resolver",
+  "resolver", "workspace",
 ]
 ## The crate types whose documentation rustdoc can test.
 export const DOCTESTABLE = ["lib", "rlib", "proc-macro"]
@@ -68,9 +68,10 @@ const TARGET_FIELDS = [
 ]
 const DEPENDENCY_FIELDS = [
   "version", "path", "features", "default-features", "default_features", "optional", "package", "workspace", "registry",
-  "registry-index",
+  "registry-index", "git", "rev", "tag", "branch",
 ]
-const PATCH_FIELDS = ["version", "path", "package", "registry", "registry-index"]
+const PATCH_FIELDS = ["version", "path", "package", "registry", "registry-index", "git", "rev", "tag", "branch"]
+const GIT_REFERENCES = ["rev", "tag", "branch"]
 
 # Cargo ignores both without an unstable option that the planner refuses.
 const HINT_FIELDS = ["min-opt-level", "mostly-unused"]
@@ -179,8 +180,30 @@ pure index_source(index: Str) -> Result[Str, Error] {
   index
 }
 
+# A lockfile escapes other characters.
+const REFERENCE = rx"^[A-Za-z0-9._-]+$"
+
+pure git_source(table: Map[Any], what: Str) -> Result[Str, Error] {
+  let given = [field for field in GIT_REFERENCES if field in table]
+  if given.len() > 1 or "path" in table or "registry" in table or "registry-index" in table {
+    return Err(tables.PlanError.Malformed(f"{what} has more than one source"))
+  }
+  let repository = f"git+{tables.text(table, "git")?}"
+  return Ok(repository) when given.is_empty()
+
+  let reference = tables.text(table, given[0])?
+  if ! REFERENCE.matches(reference) {
+    return Err(tables.unsupported(f"the {given[0]} '{reference}' of {what}"))
+  }
+  f"{repository}?{given[0]}={reference}"
+}
+
 # Where Cargo looks for a dependency without a path.
 pure source_of(table: Map[Any], shared: Shared, what: Str) -> Result[Str, Error] {
+  return git_source(table, what) when "git" in table
+  for field in GIT_REFERENCES {
+    return Err(tables.PlanError.Malformed(f"{what} has '{field}' and no 'git'")) when field in table
+  }
   let name = tables.text(table, "registry")?
   let index = tables.text(table, "registry-index")?
   if name != "" and index != "" {
@@ -225,7 +248,7 @@ pure requirement(
     }
   }
   let path = tables.text(table, "path")?
-  if path == "" and "version" not in table {
+  if path == "" and "version" not in table and "git" not in table {
     return Err(tables.PlanError.Malformed(f"{label} has no version and no path"))
   }
   let source = source_of(table, shared, label)?
@@ -454,6 +477,9 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
   tables.only(tables.table(document, "hints")?, HINT_FIELDS, f"the hints of {what}")?
   let package = inherited(tables.table(document, "package")?, shared, what)?
   tables.only(package, PACKAGE_FIELDS, f"the package table of {what}")?
+  if "workspace" in package and (root / tables.text(package, "workspace")?).normalize() != shared.root {
+    return Err(tables.unsupported(f"the workspace that {what} names"))
+  }
   let name = tables.text(package, "name")?
   let version = tables.text(package, "version", missing: "0.0.0")?
   let edition = tables.text(package, "edition", missing: "2015")?

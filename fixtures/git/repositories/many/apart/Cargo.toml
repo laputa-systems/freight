@@ -1,0 +1,4 @@
+[package]
+name = "swapped"
+version = "1.0.2"
+edition.workspace = true

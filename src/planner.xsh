@@ -2,10 +2,12 @@
 use capture_document
 use capture_model as model
 use capture_source
+use checkouts
 use configuration
 use crates
 use features
 use followed_cargo
+use git_checkout
 use inputs
 use lockfile
 use profiles
@@ -197,8 +199,10 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let tools = capture_document.compiler(Path(request.toolchain), config, options.target, ambient.rustflags)?
   let locked = lockfile.read(root / "Cargo.lock")?
   let unpacked = crates.unpacked(lockfile.external(locked), Path(request.crates), offline:)?
+  let trees = git_checkout.checked_out(lockfile.commits(locked), Path(request.crates), offline:)?
+  let commits = {[entry.key]: checkouts.read(entry.value)? for entry in trees}
   let registries = configuration.registries(config)?
-  let space = workspace.read(root, locked, unpacked, registries, {host: tools.host, target: tools.target, cfgs: tools.cfgs}, options.testing)?
+  let space = workspace.read(root, locked, unpacked, commits, registries, {host: tools.host, target: tools.target, cfgs: tools.cfgs}, options.testing)?
   let selected = selection(space, options)?
   let unified = if ambient.unified { space.members } else { selected }
   let name = if options.profile != "" { options.profile } else if options.testing { "test" } else { "dev" }

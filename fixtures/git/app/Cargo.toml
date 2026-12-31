@@ -1,0 +1,19 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lone = { workspace = true, features = ["loud"] }
+swapped = "1"
+
+[dependencies.renamed]
+package = "top"
+git = "https://example.com/many"
+rev = "31d664e3bb9e1258613038aa044e542ba68e06b2"
+
+[build-dependencies]
+base = { git = "https://example.com/many", rev = "31d664e3bb9e1258613038aa044e542ba68e06b2", version = "0.3" }
+
+[dev-dependencies]
+tagged = { git = "https://example.com/tagged.git", tag = "v2" }

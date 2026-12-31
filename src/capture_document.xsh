@@ -280,12 +280,14 @@ export proc document(
   if ! root_flags.is_empty() and roots.len() != 1 {
     return Err(CaptureError.Unsupported(f"compiler flags after '--' for {roots.len()} targets; they are for one"))
   }
+  let impossible = {
+    [triple]: [name for name in QUERIED_CRATE_TYPES if f"unsupported crate type `{name}`" in printed]
+    for {key: triple, value: printed} in tools.rejected
+  }
   for unit in units {
     let triple = if unit.platform == "" { tools.host } else { unit.platform }
-    for crate_type in unit.target.crate_types {
-      if f"unsupported crate type `{crate_type}`" in tools.rejected.get(triple)? {
-        return Err(CaptureError.Unsupported(f"{unit.target.name} is a {crate_type}, which {triple} cannot produce"))
-      }
+    if false not in [name in impossible.get(triple)? for name in unit.target.crate_types] {
+      return Err(CaptureError.Unsupported(f"{unit.target.name} is a {unit.target.crate_types.join(" and ")}, which {triple} cannot produce"))
     }
   }
   let used = set.from([unit.package for unit in units])
@@ -313,6 +315,7 @@ export proc document(
     runners: tools.runners,
     host_rustflags: if tools.requested_target == "" { tools.target_rustflags } else { [] },
     target_rustflags: tools.target_rustflags,
+    impossible:,
     release:,
     root_flags:,
     split_debuginfo: tools.split_debuginfo,

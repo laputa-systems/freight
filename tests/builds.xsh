@@ -1,5 +1,6 @@
 ##! Builds a copy of a fixture with Cargo and with Freight, and records both.
 use capture_model
+use git_checkout
 use lockfile
 use recording
 
@@ -48,6 +49,42 @@ export proc fixture(ctx: TestContext, name: Str) -> Result[Project, Error] {
   project
 }
 
+# With these every commit has the id that the fixture's lockfile names.
+const COMMITTED = {
+  GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z", GIT_AUTHOR_NAME: "test", GIT_COMMITTER_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@localhost", GIT_COMMITTER_EMAIL: "test@localhost",
+}
+
+pure cargo_home(project: Project) -> Path {
+  project.base / "cargo-home"
+}
+
+## Make a git repository of each directory in the fixture's `repositories`, and fetch the locked commits for Cargo and for the planner. Return the variables with which both find them.
+export proc repositories(project: Project) -> Result[Map[Str], Error] {
+  let all = project.root / "repositories"
+  for {path: root, ..} in fs.children(all)? {
+    env (COMMITTED) {
+      run git -C $root init -q -b main
+      run git -C $root add -A
+      run git -C $root -c commit.gpgsign=false commit -q -m fixture
+      run git -C $root tag v2
+    }
+  }
+  (all / "tagged").rename(to: all / "tagged.git")?
+  let variables: Map[Str] = {
+    CARGO_HOME: cargo_home(project).display(), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: f"url.file://{all}/.insteadOf",
+    GIT_CONFIG_VALUE_0: "https://example.com/",
+  }
+  let cargo = project.toolchain / "bin/cargo"
+  env (variables) {
+    cd (project.root) {
+      run $cargo fetch --quiet --locked
+    }?
+    let _ = git_checkout.checked_out(lockfile.commits(lockfile.read(project.root / "Cargo.lock")?), cache(project))?
+  }?
+  variables
+}
+
 proc script(name: Str, arguments: List[Str]) -> Result[List[Str], Error] {
   let root = fs.gitroot()?
   Ok(["sh", (root / "bootstrap/buildlib-tasks").display(), (root / "src" / name).display(), @arguments])
@@ -75,7 +112,16 @@ proc described(
 
 ## Replace the directories of the planner's cache in `text` by those that Cargo builds the same packages in.
 export proc vendored(project: Project, text: Str) -> Result[Str, Error] {
-  regex.compile(cache(project).display() + "/[0-9a-f]{64}/")?.replace(text, with: f"{project.root}/vendor/")
+  var renamed = regex.compile(cache(project).display() + "/[0-9a-f]{64}/")?.replace(text, with: f"{project.root}/vendor/")
+  let checkouts = cargo_home(project) / "git/checkouts"
+  return renamed when ! checkouts.exists()?
+
+  for repository in fs.children(checkouts)? {
+    for commit in fs.children(repository.path)? {
+      renamed = regex.compile(f"{cache(project)}/{commit.name}[0-9a-f]*/tree")?.replace(renamed, with: commit.path.display())
+    }
+  }
+  renamed
 }
 
 ## The command that reads the plan of a build from Cargo.

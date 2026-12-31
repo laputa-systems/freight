@@ -2,7 +2,7 @@
 use capture_source
 
 ## The version of the capture document that this Freight reads and writes.
-export const CAPTURE_VERSION = 6
+export const CAPTURE_VERSION = 7
 
 ## One crate target of a package.
 export type Target = {
@@ -63,7 +63,7 @@ export type Package = {
 ## A `[env]` entry of Cargo's configuration.
 export type ConfigEnv = {value: Str, force: Bool}
 
-## A captured build. `release` says that the profile starts at Cargo's release profile. `root_flags` is what `cargo rustc` gives only the unit it was asked for. `runners` holds the commands that Cargo's configuration puts before a program that it runs, by target.
+## A captured build. `release` says that the profile starts at Cargo's release profile. `root_flags` is what `cargo rustc` gives only the unit it was asked for. `impossible` lists the crate types of its units that a target cannot produce and the compiler leaves out. `runners` holds the commands that Cargo's configuration puts before a program that it runs, by target.
 export type Capture = {
   version: Int,
   sources: List[capture_source.Source],
@@ -76,6 +76,7 @@ export type Capture = {
   runners: Map[List[Str]],
   host_rustflags: List[Str],
   target_rustflags: List[Str],
+  impossible: Map[List[Str]],
   release: Bool,
   root_flags: List[Str],
   split_debuginfo: Map[List[Str]],

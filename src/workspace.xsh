@@ -1,5 +1,6 @@
 ##! A workspace's packages and the edges between them, from its manifests, its lockfile and the unpacked sources of its dependencies.
 use capture_document
+use checkouts
 use lockfile
 use manifest
 use platforms
@@ -56,6 +57,16 @@ pure path_id(root: Path, name: Str, version: Str) -> Result[Str, Error] {
   if root.name() == name { f"path+file://{dir}#{version}" } else { f"path+file://{dir}#{name}@{version}" }
 }
 
+# A git repository's name stands for a package of the same name.
+pure package_id(item: lockfile.Locked) -> Str {
+  let source = lockfile.declared(item.source)
+  if lockfile.is_git(source) and source.split("?")[0].split("/")[-1] == item.name {
+    f"{source}#{item.version}"
+  } else {
+    f"{source}#{item.name}@{item.version}"
+  }
+}
+
 pure is_pattern(name: Str) -> Bool {
   "*" in name or "?" in name or "[" in name
 }
@@ -95,13 +106,6 @@ pure directories(root: Path, patterns: List[Str], known: Map[List[Str]]) -> Resu
   }
 }
 
-# An exclusion covers what is below it, except below a member that is listed without a pattern.
-pure is_excluded(root: Path, dir: Path, shared: manifest.Shared) -> Result[Bool, Error] {
-  let excluded = [dir.starts_with(root / item) for item in tables.words(shared.workspace, "exclude")?]
-  let listed = [dir.starts_with(root / item) for item in tables.words(shared.workspace, "members")?]
-  true in excluded and true not in listed
-}
-
 proc check_resolver(document: Map[Any], shared: Map[Any]) -> Result[Unit, Error] {
   let package = tables.table(document, "package")?
   let edition = match package.get("edition") ?? "2015" {
@@ -121,7 +125,7 @@ proc local_packages(
   patched: List[Path],
 ) -> Result[Map[Local], Error] {
   let listed = directories(root, tables.words(shared.workspace, "members")?, known_folders)?
-  var members = [dir for dir in listed if ! is_excluded(root, dir, shared)?]
+  var members = [dir for dir in listed if ! checkouts.is_excluded(root, dir, shared.workspace)?]
   members += [root] when "package" in document
   var others = patched
   var found: Map[Local] = {}
@@ -155,7 +159,7 @@ proc local_packages(
       continue when item.path == ""
 
       let to = Path(item.path)
-      if member and to.starts_with(root) and ! is_excluded(root, to, shared)? {
+      if member and to.starts_with(root) and ! checkouts.is_excluded(root, to, shared.workspace)? {
         members += [to]
       } else {
         others += [to]
@@ -170,7 +174,7 @@ pure fits(wanted: manifest.Requirement, key: Str, item: lockfile.Locked, locals:
   if item.name != wanted.package or ! semver.accepts(wanted.version, item.version)? {
     return Ok(false)
   }
-  if wanted.path == "" { item.source == wanted.source } else { key in locals and locals.get(key)?.manifest.root == Path(wanted.path) }
+  if wanted.path == "" { lockfile.declared(item.source) == wanted.source } else { key in locals and locals.get(key)?.manifest.root == Path(wanted.path) }
 }
 
 # The locked packages that take the place of those from crates.io, by name and version.
@@ -212,9 +216,10 @@ pure candidates(
   }
 }
 
-## Read the workspace in `root`. `locked` is its lockfile `unpacked` the directory of each package that has a checksum, by that checksum, and `registries` the index of each registry that the configuration names. With `testing`, the members have their dev-dependencies.
+## Read the workspace in `root`. `locked` is its lockfile, `unpacked` the directory of each package that has a checksum, by that checksum, `commits` the files of each commit, by its id, and `registries` the index of each registry that the configuration names. With `testing`, the members have their dev-dependencies.
 export proc read(
-  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], registries: Map[Str], on: Platforms, testing: Bool,
+  root: Path, locked: Map[lockfile.Locked], unpacked: Map[Path], commits: Map[checkouts.Checkout],
+  registries: Map[Str], on: Platforms, testing: Bool,
 ) -> Result[Workspace, Error] {
   let document = toml.read(root / "Cargo.toml")?.require(Map[Any])?
   let shared = manifest.Shared(root:, workspace: tables.table(document, "workspace")?, registries:)
@@ -260,7 +265,7 @@ export proc read(
     ids[key] = if item.source == "" {
       locals.get(key)?.manifest.details.id
     } else {
-      f"{item.source}#{item.name}@{item.version}"
+      package_id(item)
     }
   }
 
@@ -299,10 +304,21 @@ export proc read(
     let own = if local {
       locals.get(key)?.manifest
     } else {
-      let dir = unpacked.get(item.checksum)?
-      let unshared = manifest.Shared(root: dir, workspace: {}, registries: {})
-      let read = manifest.parse(toml.read(dir / "Cargo.toml")?.require(Map[Any])?, dir, manifest.layout(dir, from_registry: true)?, item.source, unshared)?
-      {...read, details: {...read.details, id: id}}
+      let checkout = if lockfile.is_git(item.source) { commits.get(lockfile.commit(item.source))? } else { null }
+      let dir = if let commit = checkout { checkouts.directory(commit, item.name, item.source)? } else { unpacked.get(item.checksum)? }
+      let document = toml.read(dir / "Cargo.toml")?.require(Map[Any])?
+      let around = if let commit = checkout {
+        checkouts.shared(commit, dir, document, registries)?
+      } else {
+        manifest.Shared(root: dir, workspace: {}, registries: {})
+      }
+      let read = manifest.parse(document, dir, manifest.layout(dir, from_registry: true)?, item.source, around)?
+      # What a package of a repository finds by a path is of the same commit.
+      let requirements = [
+        if wanted.path == "" { wanted } else { {...wanted, path: "", source: lockfile.declared(item.source)} }
+        for wanted in read.requirements
+      ]
+      {...read, requirements: requirements, details: {...read.details, id: id}}
     }
     if own.name != item.name or own.version != item.version {
       return Err(tables.PlanError.Malformed(f"{own.path.display()} is not {item.name} {item.version}"))

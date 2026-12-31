@@ -267,12 +267,18 @@ pure file_suffix(unit: model.BuildUnit, hash: Str) -> Str {
   if has_own_name and ! is_test(unit) { "" } else { f"-{hash}" }
 }
 
-pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+# The compiler leaves out what the target cannot be given.
+pure produced(capture: model.Capture, unit: model.BuildUnit) -> List[Str] {
+  let impossible = capture.impossible.get(if unit.platform == "" { capture.host } else { unit.platform }) ?? []
+  [crate_type for crate_type in crate_types(unit) if crate_type not in impossible]
+}
+
+pure output_files(unit: model.BuildUnit, names: Names, types: List[Str]) -> Result[List[Str], Error] {
   let name = crate_name(unit.target)
   let suffix = file_suffix(unit, names.hash)
   let base = f"{names.dir}/out/lib{name}{suffix}"
   collect {
-    for crate_type in crate_types(unit) {
+    for crate_type in types {
       yield match crate_type {
         "bin" => f"{names.dir}/out/{name}{suffix}"
         "lib" => f"{base}.rlib"
@@ -285,6 +291,10 @@ pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Erro
       }
     }
   }
+}
+
+pure link_outputs(capture: model.Capture, unit: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+  output_files(unit, names, produced(capture, unit))
 }
 
 pure has_metadata(unit: model.BuildUnit) -> Bool {
@@ -314,13 +324,11 @@ pure early_dependencies(units: List[model.BuildUnit], names: Map[Names]) -> Resu
   early
 }
 
-pure extern_files(unit: model.BuildUnit, dependency: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+pure extern_files(capture: model.Capture, unit: model.BuildUnit, dependency: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
   if needs_only_metadata(unit, dependency) {
     return [metadata_output(dependency, names)]
   }
-  let linkable = [
-    file for file in link_outputs(dependency, names)? if ! file.ends_with(".a")
-  ]
+  let linkable = output_files(dependency, names, [name for name in produced(capture, dependency) if name in LINKABLE])?
   if has_metadata(dependency) { linkable.push(metadata_output(dependency, names)) } else { linkable }
 }
 
@@ -559,7 +567,7 @@ pure test_programs(
         package: package.name,
         kind: if is_library(unit) { "lib" } else { unit.target.kind[0] },
         target: unit.target.name,
-        executable: link_outputs(unit, own)?[0],
+        executable: link_outputs(capture, unit, own)?[0],
         arguments: [],
         runner: runner_for(capture, triple)?,
         cwd: package.root,
@@ -581,10 +589,10 @@ pure test_programs(
   }
 }
 
-pure extern_words(units: List[model.BuildUnit], unit: model.BuildUnit, names: Map[Names]) -> Result[List[Str], Error] {
+pure extern_words(capture: model.Capture, unit: model.BuildUnit, names: Map[Names]) -> Result[List[Str], Error] {
   collect {
     for dependency in unit.dependencies {
-      let other = units[dependency.index]
+      let other = capture.units[dependency.index]
       continue unless is_linkable(other)
 
       let options = [
@@ -593,7 +601,7 @@ pure extern_words(units: List[model.BuildUnit], unit: model.BuildUnit, names: Ma
         ] if set
       ]
       let prefix = if options.is_empty() { "" } else { options.join(",") + ":" }
-      for file in extern_files(unit, other, names.get(f"{dependency.index}")?)? {
+      for file in extern_files(capture, unit, other, names.get(f"{dependency.index}")?)? {
         yield @["--extern", f"{prefix}{dependency.extern_crate_name}={file}"]
       }
     }
@@ -643,7 +651,7 @@ pure doctests(
         if linker != "" {
           yield @["-C", f"linker={linker}"]
         }
-        yield @extern_words(capture.units, unit, names)?
+        yield @extern_words(capture, unit, names)?
         if "proc-macro" in unit.target.kind {
           yield @["--extern", "proc_macro"]
         }
@@ -746,7 +754,7 @@ pure compile_task(
     if unit.platform != "" {
       yield @["-L", f"dependency={artifact_dir(settings, "", unit.profile.name)?}/build/{package.name}/{own.hash}/out"]
     }
-    yield @extern_words(units, unit, names)?
+    yield @extern_words(capture, unit, names)?
     if "proc-macro" in unit.target.kind {
       yield @["--extern", "proc_macro"]
     }
@@ -777,7 +785,7 @@ pure compile_task(
   }
   env = {...env, ...script_output(units, unit, names)?}
 
-  let linked = link_outputs(unit, own)?
+  let linked = link_outputs(capture, unit, own)?
   let dir = artifact_dir(settings, unit.platform, unit.profile.name)?
   let into = if "example" in unit.target.kind { f"{dir}/examples" } else { dir }
   let uplift = if is_test(unit) {

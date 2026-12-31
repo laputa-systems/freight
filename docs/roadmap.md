@@ -121,11 +121,28 @@ Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a
 
 ### XSH as it is
 
-XSH took `fz` from a git source, which the planner refuses, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)). Of the five qualification workspaces only Tinyland still needs git sources (FRT-14).
+XSH took `fz` from a git source, which the planner refused then, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)).
 
 On 2026-12-25 twelve plans of the unchanged master `ba7e3f2ce` were compared with Cargo's on nightly-2026-11-09, and all were equal: release and dev, with and without `--workspace`, for x86-64 and AArch64 musl, with all features on, and for `xsht` alone. They have 256 to 296 units.
 
 The cold release build took 1017 s with four jobs and 6 GB of memory on the busy shared host. It ran under a tracer, with no `cargo` on `PATH` and none among the started programs. This time can't be compared with Cargo's, because the two did not run side by side.
+
+### Git sources
+
+The planner reads git sources since 2026-12-31 (FRT-14). Publishing each such crate in the fleet's registry would have been the alternative, but at least ten repositories have git dependencies.
+
+These workspaces were planned as they are, `--workspace` for x86-64 musl, once as a build and once as a test build with nightly-2026-11-13. All plans equalled Cargo's:
+
+| Workspace | Units of the build | Units of the test build |
+| --- | ---: | ---: |
+| Stuff | 124 | 213 |
+| Tinyland | 180 | 222 |
+| XTTY | 71 | 84 |
+| harfrust | 52 | 124 |
+| xgit | 57 | 70 |
+| Vanadium | 110 | 230 |
+
+Tinyland's plans also stayed equal after an edit to a dev-dependency, to features and to a profile. FRT-17 lists what the planner still refuses in other repositories.
 
 ### Kache's CI
 
@@ -298,7 +315,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | T4 | FRT-12 | Doctests, `--affected`, faster execution | Doctest outcomes equal Cargo's, and `--affected` never skips a package that a change can reach |
 | T5 | FRT-13 | The fleet's test jobs on Freight | Each repository's Cargo test and nextest path is removed once its replacement passes |
 
-**T0 on 2026-12-30:** four of the five workspaces are done. `freight.xsh --tests` builds and lists the test programs. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
+**T0 on 2026-12-30:** `freight.xsh --tests` builds and lists the test programs. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
 
 | Workspace | Compared |
 | --- | --- |
@@ -306,7 +323,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | Forge | `--workspace` (281 units) and `-p forge --test targets` |
 | Kache | `--workspace` (265 units) |
 | XSH | `--workspace` |
-| Tinyland | Not possible yet: it takes `img` and `kbvm` from git (FRT-14) |
+| Tinyland | `--workspace` (222 units), also after an edit to a dev-dependency, features and a profile |
 
 `fixtures/testing` keeps this in the test suite, also after an edit to a dev-dependency, a feature and a profile, and compares each compiler run and each program's working directory and environment with Cargo's. Kache's 104 test programs were built under a tracer in 110 s with six jobs and no `cargo` among the started programs.
 
