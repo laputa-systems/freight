@@ -7,8 +7,11 @@ use profiles
 use tables
 use workspace
 
-## The targets to build in the selected packages. When all are empty or false, it is what Cargo builds by default.
-export type Filter = {lib: Bool, all_bins: Bool, bins: List[Str], all_tests: Bool, tests: List[Str]}
+## The targets to build in the selected packages. When all are empty or false, it is what Cargo builds by default. `examples_in_docs` takes only what the documentation of the libraries needs, for `cargo test --doc`.
+export type Filter = {lib: Bool, all_bins: Bool, bins: List[Str], all_tests: Bool, tests: List[Str], examples_in_docs: Bool}
+
+## A filter that leaves the choice to Cargo's rules.
+export const DEFAULT = Filter(lib: false, all_bins: false, bins: [], all_tests: false, tests: [], examples_in_docs: false)
 
 ## What a build is for. `testing` is for what `cargo test` builds. `explicit_target` is false without `--target`, when the host and the target are one platform and units are shared between them.
 export type Goal = {
@@ -220,7 +223,12 @@ pure modes(item: manifest.CrateTarget, goal: Goal) -> List[Str] {
   let {only, testing, ..} = goal
   let {kind, ..} = item.target
   let mode = if testing { "test" } else { "build" }
-  if only != Filter(lib: false, all_bins: false, bins: [], all_tests: false, tests: []) {
+  if only.examples_in_docs {
+    # Cargo does not look at `doctest` in the manifest when it is asked for these.
+    let can_have = is_library(item.target) and true in [name in manifest.DOCTESTABLE for name in item.target.crate_types]
+    return if can_have { ["doctest"] } else { [] }
+  }
+  if only != DEFAULT {
     let wanted = is_named(item, only)
       or (only.lib and is_library(item.target))
       or (only.all_bins and kind == ["bin"])

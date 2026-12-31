@@ -2,6 +2,7 @@
 use affected
 use beside
 use discovery
+use doctests
 use filterset
 use history
 use kept
@@ -32,6 +33,7 @@ const USAGE = """
     NAME                              run tests whose name contains it
     -E FILTER                         run what package(), binary() and test() take
     --failed                          run what failed last time
+    --doc                             run the examples in the documentation of the libraries instead
     --affected [--base REV]           run what the changes since REV can reach, by default since origin/HEAD
     --run-ignored only|all            run ignored tests
     --partition slice:INDEX/COUNT     run one of several shards
@@ -132,6 +134,42 @@ proc affected_by_changes(
   workspace_build.narrowed(build, programs)?
 }
 
+proc list(selection: discovery.Selection, form: running.Form) -> Result[Unit, Error] {
+  for test in selection.tests {
+    let id = selection.programs[test.program].id
+    if form == .Json { print (json.encode({kind: "listed", id: id, test: test.name})?) } else { print f"{id} {test.name}" }
+  }
+}
+
+# Do what `cargo test --doc` does with a build of the libraries.
+proc test_examples(
+  build: workspace_build.Prepared, request: test_arguments.Request, profile: nextest.Profile, threads: Int, target: Path, state: Path,
+) -> Result[Bool, Error] {
+  let ambient = replay.testing_env(target)?
+  let outputs = fresh(state / "output")?
+  let started = time.monotonic()?
+  let {selection, results} = doctests.carry_out(
+    [discovery.program(program, ambient) for program in test_programs.executables(build.kept.programs)?],
+    doctests.Limits(
+      names: request.names, ignored: request.ignored, list: request.list, threads:, profile:, outputs:, form: request.form,
+      common: request.common,
+    ),
+  )?
+  if request.list {
+    list(selection, request.form)?
+    return Ok(true)
+  }
+  let totals = report.Totals(results:, skipped: selection.skipped, unstarted: 0, nanoseconds: time.monotonic()? - started)
+  if request.form == .Json { report.summarize_json(totals)? } else { report.summarize(selection, totals, profile, request.common)? }
+  Ok(false not in [result.passed for result in results])
+}
+
+proc fresh(outputs: Path) -> Result[Path, Error] {
+  outputs.remove()?
+  outputs.mkdir()?
+  outputs
+}
+
 proc refuse(why: Str) {
   eprint f"freight test: {why}\nSee freight test --help."
   exit REFUSED
@@ -157,13 +195,14 @@ proc main(...argv: List[Str]) {
   let _lock = fs.lock(replay.lock_file(target)?)?
   let jobs = request.jobs ?? cpus
   let quiet = workspace_build.Mode(plan: false, report_units: false, quiet: true)
-  let whole_build = workspace_build.prepare(
+  let planned = workspace_build.prepare(
     workspace_build.Build(
       toolchain:, project:, target_dir: target, jobs:, wrapper: request.wrapper, crates: request.crates, tests: true,
       arguments: request.build,
     ),
     true,
   )?
+  let whole_build = if request.doc { workspace_build.for_examples(planned) } else { planned }
   let known = [
     filterset.Subject(package: program.package, binary: program.target, test: "") for program in whole_build.kept.programs
   ]
@@ -198,6 +237,11 @@ proc main(...argv: List[Str]) {
   let threads = request.threads ?? profile.threads ?? cpus
   let state = path.absolute(target)? / ".freight/test-run"
   state.mkdir(parents: true)?
+  if request.doc {
+    workspace_build.complete(build, jobs, quiet)?
+    exit TESTS_FAILED unless test_examples(build, request, profile, threads, target, state)?
+    return
+  }
   let remembered = history.load(state / "history.db")
   let wanted = selecting.Wanted(
     filter: if let extra = asked { filterset.all_of([standing, extra]) } else { standing }, names: request.names,
@@ -212,17 +256,11 @@ proc main(...argv: List[Str]) {
   let first = selecting.choose(if running_build == null { programs } else { [] }, wanted)?
   remember(state / "history.db", history.History(listings: first.new, times: {}))
   if request.list {
-    let {tests, programs: listed} = first.selection
-    for test in tests {
-      let id = listed[test.program].id
-      if request.form == .Json { print (json.encode({kind: "listed", id: id, test: test.name})?) } else { print f"{id} {test.name}" }
-    }
+    list(first.selection, request.form)?
     return
   }
 
-  let outputs = state / "output"
-  outputs.remove()?
-  outputs.mkdir()?
+  let outputs = fresh(state / "output")?
   let started = time.monotonic()?
   let count = first.selection.tests.len()
   let order = selecting.ordered(first, [index for index in range(count)], wanted)

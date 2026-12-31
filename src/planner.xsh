@@ -41,7 +41,7 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
   var offline = false
   var target = ""
   var packages: List[Str] = []
-  var only = units.Filter(lib: false, all_bins: false, bins: [], all_tests: false, tests: [])
+  var only = units.DEFAULT
   var root_flags: List[Str] = []
   var names: List[Str] = []
   var all = false
@@ -70,6 +70,10 @@ export pure arguments(words: List[Str], testing: Bool) -> Result[Arguments, Erro
       else => {
         if word == "--tests" and testing {
           only = {...only, all_tests: true}
+          continue
+        }
+        if word == "--doc" and testing {
+          only = {...only, examples_in_docs: true}
           continue
         }
         if word not in ["--target", "--profile", "--features", "-F", "--package", "-p", "--bin", "--test"] or (word == "--test" and ! testing) {
@@ -155,8 +159,25 @@ pure check_compiler(version: Str, space: workspace.Workspace, plan: units.Plan) 
   }
 }
 
+# What Cargo takes for rustdoc and Freight does not.
+const RUSTDOC_VARIABLES = ["RUSTDOC", "RUSTDOCFLAGS", "CARGO_ENCODED_RUSTDOCFLAGS", "CARGO_BUILD_RUSTDOC", "CARGO_BUILD_RUSTDOCFLAGS"]
+
+pure check_rustdoc(config: Map[Any]) -> Result[Unit, Error] {
+  for {key: name, value} in tables.table(config, "target")?.set("build", tables.table(config, "build")?) {
+    let table = value.require(Map[Any])?
+    for field in ["rustdoc", "rustdocflags"] {
+      return Err(tables.unsupported(f"{field} for {name} in Cargo's configuration")) when field in table
+    }
+  }
+}
+
 ## Describe the build that `cargo build` does in `project`, the root of a workspace.
 export proc request(toolchain: Path, project: Path, cache: Path, options: Options) -> Result[Request, Error] {
+  if options.only.examples_in_docs {
+    for name in RUSTDOC_VARIABLES {
+      return Err(tables.unsupported(f"{name} in the environment")) when (env.get(name) ?? "") != ""
+    }
+  }
   Request(
     toolchain: path.absolute(toolchain)?.display(), root: path.absolute(project)?.resolve()?.display(),
     crates: path.absolute(cache)?.display(), options:, ambient: configuration.ambient()?,
@@ -172,6 +193,7 @@ export proc plan(request: Request, offline: Bool) -> Result[Planned, Error] {
   let keeps_debuginfo = followed_cargo.keeps_debuginfo(Path(request.toolchain))?
   let absent = [file.display() for file in capture_source.config_files(root, cargo_home) if ! file.exists()?]
   let config = configuration.read(root, cargo_home)?
+  check_rustdoc(config)? when options.only.examples_in_docs
   let tools = capture_document.compiler(Path(request.toolchain), config, options.target, ambient.rustflags)?
   let locked = lockfile.read(root / "Cargo.lock")?
   let unpacked = crates.unpacked(lockfile.external(locked), Path(request.crates), offline:)?

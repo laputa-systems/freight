@@ -44,14 +44,16 @@ export pure program(built: test_programs.Executable, ambient: Map[Bytes]) -> Pro
   for {key, value} in built.env {
     environment[key] = bytes.from_text(value)
   }
-  environment["NEXTEST"] = b"1"
-  environment["NEXTEST_EXECUTION_MODE"] = b"process-per-test"
+  if built.kind != "doc" {
+    environment["NEXTEST"] = b"1"
+    environment["NEXTEST_EXECUTION_MODE"] = b"process-per-test"
+  }
   let id = match built.kind {
     "lib" => built.package
     "test" => f"{built.package}::{built.target}"
     else => f"{built.package}::{built.kind}/{built.target}"
   }
-  let own = match built.kind { "lib" => ["--lib"], else => [f"--{built.kind}", built.target] }
+  let own = match built.kind { "lib" => ["--lib"], "doc" => ["--doc"], else => [f"--{built.kind}", built.target] }
   Program(
     id:, package: built.package, binary: built.target, selection: ["-p", built.package, @own], command: built.command,
     cwd: Path(built.cwd), env: environment, own_main: built.own_main,

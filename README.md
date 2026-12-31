@@ -31,6 +31,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `-E FILTER` | runs what a [nextest filter](https://nexte.st/docs/filtersets/) of `package()`, `binary()` and `test()` takes; with several `-E`, what any of them takes |
 | `--failed` | runs what has failed and not passed since, also in a cancelled run. It leaves out tests that a run did not get to. |
 | `--affected`, `--base REV` | builds and runs the test programs that the changes since the work tree left `REV` can reach, by default `origin/HEAD`. Without a selection of packages it looks at the whole workspace. |
+| `--doc` | tests the examples in the documentation of the libraries instead, as `cargo test --doc` does |
 | `--run-ignored only`, `--run-ignored all` | runs ignored tests |
 | `--partition slice:2/3` | runs the second of three shards |
 | `--release`, `--cargo-profile NAME` | builds with a profile of `Cargo.toml` other than `test` |
@@ -46,6 +47,8 @@ Tests start while other programs are still being compiled. A unit test waits for
 
 `--affected` counts uncommitted files and files that git does not know. A change to a package reaches every program that is compiled from it. It also reaches programs of packages whose sources contain a path to the changed file, look for their files above their own directory, or name a binary that the change reaches. A change to a manifest, `Cargo.lock`, a toolchain file, Cargo's or nextest's configuration, or a file outside every package reaches everything. A test that puts together the name of another package's file or binary from parts can be missed, so run everything before a release.
 
+`--doc` builds the libraries and has the toolchain's rustdoc test one after another. Each example is a test in the same report. A run stops after the first library with a failure, unless `--no-fail-fast` is given. `NAME`, `--list`, `--affected`, `--run-ignored` and `--test-threads` work as above. A `NAME` cannot contain a space. The arguments that select test programs, `-E`, `--failed`, `--partition`, `--stress`, `--retries` and `--no-run` are refused, and nextest's filter, time limits and JUnit file do not apply. The exit status is 0 when there are no examples.
+
 A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 
 A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
@@ -58,7 +61,7 @@ Pass `--tests` to `src/freight.xsh` to do what `cargo test --no-run` does. It
 prints the path of each test program and writes `TARGET/.freight/tests.json`:
 a list with the `package`, `kind`, `target`, `command`, `cwd` and `env` of each.
 To run one as Cargo would, start `command` in `cwd` with `env` added to the
-current environment. Doctests are planned but not built.
+current environment. The list leaves out doctests, which `freight test --doc` runs.
 
 Freight leaves `CARGO` unset. If a test reads it with `env!("CARGO")`, as
 Kache's do, set `CARGO` yourself to the Cargo that the test should start. Then also set

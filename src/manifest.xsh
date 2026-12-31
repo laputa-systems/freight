@@ -60,8 +60,8 @@ const PACKAGE_FIELDS = [
   "include", "publish", "metadata", "default-run", "autolib", "autobins", "autoexamples", "autotests", "autobenches",
   "resolver",
 ]
-# The crate types whose documentation rustdoc can test.
-const DOCTESTABLE = ["lib", "rlib", "proc-macro"]
+## The crate types whose documentation rustdoc can test.
+export const DOCTESTABLE = ["lib", "rlib", "proc-macro"]
 const TARGET_FIELDS = [
   "name", "path", "test", "doctest", "bench", "doc", "harness", "required-features", "crate-type", "proc-macro",
   "doc-scrape-examples",

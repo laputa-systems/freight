@@ -27,6 +27,7 @@ export type Kept = {
   early: Map[List[Str]],
   primary: List[Str],
   programs: List[graph.TestProgram],
+  doctests: List[graph.TestProgram],
   binaries: List[graph.Binary],
 }
 
@@ -63,7 +64,7 @@ pure restored(task: SavedTask) -> make.MakeTask {
 export pure plan(kept: Kept) -> graph.Plan {
   graph.Plan(
     tasks: [restored(task) for task in kept.tasks], early: kept.early, primary: kept.primary, programs: kept.programs,
-    binaries: kept.binaries,
+    doctests: kept.doctests, binaries: kept.binaries,
   )
 }
 

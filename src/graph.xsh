@@ -16,20 +16,22 @@ export type Settings = {
   config_env: Map[Str],
 }
 
-## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for. `programs` holds the test programs in the order in which Cargo runs them, and `binaries` those that a test can start.
+## The tasks of a build. `early` names, for a task, the dependencies whose metadata is enough for it to start. `primary` holds the hashes of the compiles whose package the build was asked for. `programs` holds the test programs in the order in which Cargo runs them, `doctests` what tests the examples in the documentation of a library, and `binaries` those that a test can start.
 export type Plan = {
-  tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str], programs: List[TestProgram], binaries: List[Binary],
+  tasks: List[make.MakeTask], early: Map[List[Str]], primary: List[Str], programs: List[TestProgram], doctests: List[TestProgram],
+  binaries: List[Binary],
 }
 
 ## A binary of the build, by its file name. `reach` holds the directories of the local packages that it is compiled from.
 export type Binary = {name: Str, reach: List[Str]}
 
-## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`. It can run when the tasks in `needs` are finished. `reach` holds the directories of the local packages that it is compiled from.
+## What is known of a test program before it is built. Its variables come from the build scripts whose results are in `scripts`, then `env`, then `defaults` for a variable that is still not set. `searched` holds the results of all build scripts, whose directories below `root` it finds libraries in, before those in `library_dirs`. It can run when the tasks in `needs` are finished. `reach` holds the directories of the local packages that it is compiled from. For the `doc` kind, the examples of a library, the program is rustdoc with `arguments`, and it also needs the words of the build scripts.
 export type TestProgram = {
   package: Str,
   kind: Str,
   target: Str,
   executable: Str,
+  arguments: List[Str],
   runner: List[Str],
   cwd: Str,
   env: Map[Str],
@@ -558,6 +560,7 @@ pure test_programs(
         kind: if is_library(unit) { "lib" } else { unit.target.kind[0] },
         target: unit.target.name,
         executable: link_outputs(unit, own)?[0],
+        arguments: [],
         runner: runner_for(capture, triple)?,
         cwd: package.root,
         env: {...base_env({...settings, config_env: {}}, package), ...programs},
@@ -578,21 +581,8 @@ pure test_programs(
   }
 }
 
-pure compile_task(
-  capture: model.Capture, settings: Settings, index: Int, names: Map[Names], mode: Str, closure: Closure,
-  primary: Set[Str], signals: Bool,
-) -> Result[make.MakeTask, Error] {
-  let units = capture.units
-  let unit = units[index]
-  let package = package_of(capture, unit)?
-  let own = names.get(f"{index}")?
-  let name = crate_name(unit.target)
-  let suffix = file_suffix(unit, own.hash)
-  let linker = linker_for(capture, unit)
-  let out_dir = f"{own.dir}/out"
-  let rustc = f"{capture.toolchain}/bin/rustc"
-
-  let externs = collect {
+pure extern_words(units: List[model.BuildUnit], unit: model.BuildUnit, names: Map[Names]) -> Result[List[Str], Error] {
+  collect {
     for dependency in unit.dependencies {
       let other = units[dependency.index]
       continue unless is_linkable(other)
@@ -608,6 +598,97 @@ pure compile_task(
       }
     }
   }
+}
+
+pure feature_words(package: model.Package, unit: model.BuildUnit) -> List[Str] {
+  let declared = [f"\"{feature}\"" for feature in package.features].join(", ")
+  let enabled = [word for feature in unit.features for word in ["--cfg", f"feature=\"{feature}\""]]
+  [@enabled, "--check-cfg", "cfg(docsrs,test)", "--check-cfg", f"cfg(feature, values({declared}))"]
+}
+
+# What tests the examples of each library that the build was asked for, as `cargo test --doc` does.
+pure doctests(
+  capture: model.Capture, settings: Settings, names: Map[Names], modes: Map[Str], closures: Map[Closure], reach: Map[List[Str]],
+) -> Result[List[TestProgram], Error] {
+  let runs = [names.get(f"{index}")? for index in range(capture.units.len()) if is_run(capture.units[index])]
+  collect {
+    for index, unit in capture.units {
+      continue unless is_doctest(unit)
+
+      let package = package_of(capture, unit)?
+      let runner = runner_for(capture, if unit.platform == "" { capture.host } else { unit.platform })?
+      let linker = linker_for(capture, unit)
+      let root = artifact_dir(settings, "", unit.profile.name)?
+      let arguments = collect {
+        yield f"--edition={unit.target.edition}"
+        for crate_type in unit.target.crate_types {
+          yield @["--crate-type", crate_type]
+        }
+        yield @["--crate-name", crate_name(unit.target)]
+        yield @["--test", source_argument(capture, package, unit), "--test-run-directory", package.root]
+        if unit.platform != "" {
+          yield @["--target", unit.platform]
+        }
+        if ! runner.is_empty() {
+          yield @["--test-runtool", runner[0]]
+          for word in runner[1..] {
+            yield @["--test-runtool-arg", word]
+          }
+        }
+        if linker != "" {
+          yield @["-C", f"linker={linker}"]
+        }
+        yield @extern_words(capture.units, unit, names)?
+        if "proc-macro" in unit.target.kind {
+          yield @["--extern", "proc_macro"]
+        }
+        for dir in search_dirs(capture.units, index, names)? {
+          yield @["-L", f"dependency={dir}"]
+        }
+        yield @lto_words(modes.get(f"{index}") ?? "")
+        yield @feature_words(package, unit)
+      }
+      yield TestProgram(
+        package: package.name,
+        kind: "doc",
+        target: unit.target.name,
+        executable: f"{capture.toolchain}/bin/rustdoc",
+        arguments:,
+        runner: [],
+        cwd: compile_cwd(capture, package, unit),
+        env: base_env({...settings, config_env: {}}, package),
+        defaults: settings.config_env,
+        scripts: [
+          result_file(names.get(f"{entry}")?) for entry in closures.get(f"{index}")?.to_link
+          if capture.units[entry].package == unit.package
+        ],
+        searched: [result_file(name) for name in runs],
+        root:,
+        library_dirs: [root, capture.libdirs.get(capture.host)?],
+        scratch: "",
+        own_main: false,
+        needs: [
+          @[names.get(f"{dependency.index}")?.task for dependency in unit.dependencies], @[name.task for name in runs],
+        ],
+        reach: reach.get(f"{index}")?,
+      )
+    }
+  }
+}
+
+pure compile_task(
+  capture: model.Capture, settings: Settings, index: Int, names: Map[Names], mode: Str, closure: Closure,
+  primary: Set[Str], signals: Bool,
+) -> Result[make.MakeTask, Error] {
+  let units = capture.units
+  let unit = units[index]
+  let package = package_of(capture, unit)?
+  let own = names.get(f"{index}")?
+  let name = crate_name(unit.target)
+  let suffix = file_suffix(unit, own.hash)
+  let linker = linker_for(capture, unit)
+  let out_dir = f"{own.dir}/out"
+  let rustc = f"{capture.toolchain}/bin/rustc"
 
   let words = collect {
     if settings.wrapper != "" {
@@ -636,11 +717,7 @@ pure compile_task(
     if is_test(unit) {
       yield @if has_own_main(package, unit) { ["--cfg", "test"] } else { ["--test"] }
     }
-    for feature in unit.features {
-      yield @["--cfg", f"feature=\"{feature}\""]
-    }
-    let declared = [f"\"{feature}\"" for feature in package.features].join(", ")
-    yield @["--check-cfg", "cfg(docsrs,test)", "--check-cfg", f"cfg(feature, values({declared}))"]
+    yield @feature_words(package, unit)
     yield @["-C", f"metadata={own.hash}"]
     if suffix != "" {
       yield @["-C", f"extra-filename={suffix}"]
@@ -664,7 +741,7 @@ pure compile_task(
     if unit.platform != "" {
       yield @["-L", f"dependency={artifact_dir(settings, "", unit.profile.name)?}/build/{package.name}/{own.hash}/out"]
     }
-    yield @externs
+    yield @extern_words(units, unit, names)?
     if "proc-macro" in unit.target.kind {
       yield @["--extern", "proc_macro"]
     }
@@ -917,5 +994,8 @@ export pure build_plan(capture: model.Capture, settings: Settings) -> Result[Pla
     Binary(name: capture.units[index].target.name, reach: reach.get(f"{index}")?) for index in range(capture.units.len())
     if "bin" in capture.units[index].target.kind and ! is_test(capture.units[index])
   ]
-  Plan(tasks:, early:, primary: asked, programs: test_programs(capture, settings, names, closures, reach)?, binaries:)
+  Plan(
+    tasks:, early:, primary: asked, programs: test_programs(capture, settings, names, closures, reach)?,
+    doctests: doctests(capture, settings, names, modes, closures, reach)?, binaries:,
+  )
 }
