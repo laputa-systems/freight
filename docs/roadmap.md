@@ -144,6 +144,18 @@ These workspaces were planned as they are, `--workspace` for x86-64 musl, once a
 
 Tinyland's plans also stayed equal after an edit to a dev-dependency, to features and to a profile. FRT-17 lists what the planner still refuses in other repositories.
 
+### The standard library
+
+Repositories that link Crabc build the standard library with their program (`-Z build-std`), so the planner does this too since 2026-12-31 (FRT-16). It reads the library's workspace from the toolchain's `rust-src` and resolves it apart from the user's packages.
+
+Plans equalled Cargo's for fz, srv, tm, e, jaq and fd. rage was not compared, because its crates were not on the host. fz and srv were also built through Buildlib's `crabc_cargo.xsh`, once by Cargo and once by Freight:
+
+- The linker got the same 1,737 inputs in the same order for both builds of each program, apart from the hash in one file name.
+- Each pair of programs has the same size, 388,976 bytes for fz and 881,456 for srv, and the same linkage receipt except for the program's own digest. That differs because `-C metadata` does.
+- srv's 92 tests pass with `freight test -Z build-std=std`. fz's do not run, under nextest neither: its test program `foreground` has its own `main` and does not answer `--list`.
+
+The linker that Cargo gives to the host's libraries when host and target differ was checked by hand for AArch64. No test covers it.
+
 ### Kache's CI
 
 Since 2026-12-25 Kache's CI builds its x86_64 musl release binaries with Freight too, beside the Cargo job ([kache #344](https://github.com/joshuarli/kache/pull/344)). The job doesn't block, and nothing uses its binaries. In its first run on a hosted runner:
@@ -336,7 +348,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | Forge | The same 4,861 tests and outcomes. Three fail under both on that host |
 | Crabc | Open: its tests need its container's linker |
 | XSH | The same 6,404 tests and outcomes without the Graviola crates. 56 fail under both on that host |
-| Tinyland | Not possible yet (FRT-14) |
+| Tinyland | The same 774 tests and outcomes in its test container. Three fail under both there |
 
 Kache's warm suite took a median of 214 s with Freight and 231 s with nextest over five interleaved pairs. The host was busy, so only the order of the two says something. Freight used more CPU time in each pair. A warm run of one of Kache's tests took a median of 156 ms, and 149 ms with nextest.
 
@@ -371,6 +383,7 @@ The host was busy, so read the difference within each pair: 11 to 22% less time 
 | Crabc | 1, with the same outcome |
 | Kache | 6, with the same outcomes |
 | XSH | 5, with the same outcomes. One in the vendored Graviola fails under both |
+| Tinyland | 2, with the same outcomes |
 | Forge, Stuff | None under either |
 
 `fixtures/examples` has the other kinds of example. `fixtures/reach` checks `--affected` after edits to source, a manifest, the lockfile, a build script and a file outside any package. Planned for real changes, it takes 75 of Kache's 104 test programs for the last twelve merges there, and 31 to 34 of XSH's 73 for changes in `xshi`. A change to `Cargo.lock` takes all of them.
