@@ -579,7 +579,7 @@ pure test_programs(
         ],
         searched:,
         root:,
-        library_dirs: [root, @shared, capture.libdirs.get(triple)?],
+        library_dirs: [root, @shared, @toolchain_dirs(capture, package, triple)?],
         scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
         own_main: has_own_main(package, unit),
         needs: [own.task, @scripts_done, @if is_integration { binaries } else { [] }],
@@ -587,6 +587,11 @@ pure test_programs(
       )
     }
   }
+}
+
+# Where a program of `package` finds the toolchain's shared libraries. Cargo keeps them away from a standard library that it builds itself, except for procedural macros.
+pure toolchain_dirs(capture: model.Capture, package: model.Package, triple: Str) -> Result[List[Str], Error] {
+  if capture.builds_standard and ! package.has_proc_macro { [] } else { [capture.libdirs.get(triple)?] }
 }
 
 pure extern_words(capture: model.Capture, unit: model.BuildUnit, names: Map[Names]) -> Result[List[Str], Error] {
@@ -597,7 +602,7 @@ pure extern_words(capture: model.Capture, unit: model.BuildUnit, names: Map[Name
 
       let options = [
         word for {word, set} in [
-          {word: "noprelude", set: dependency.noprelude}, {word: "nounused", set: dependency.nounused},
+          {word: "priv", set: dependency.private}, {word: "noprelude", set: dependency.noprelude}, {word: "nounused", set: dependency.nounused},
         ] if set
       ]
       let prefix = if options.is_empty() { "" } else { options.join(",") + ":" }
@@ -677,7 +682,7 @@ pure doctests(
         ],
         searched: [result_file(name) for name in runs],
         root:,
-        library_dirs: [root, capture.libdirs.get(capture.host)?],
+        library_dirs: [root, @toolchain_dirs(capture, package, capture.host)?],
         scratch: "",
         own_main: false,
         needs: [
@@ -748,6 +753,9 @@ pure compile_task(
     if unit.profile.strip != "none" {
       yield @["-C", f"strip={unit.profile.strip}"]
     }
+    if package.standard {
+      yield @["-Z", "force-unstable-if-unmarked"]
+    }
     for dir in search_dirs(units, index, names)? {
       yield @["-L", f"dependency={dir}"]
     }
@@ -758,7 +766,7 @@ pure compile_task(
     if "proc-macro" in unit.target.kind {
       yield @["--extern", "proc_macro"]
     }
-    if true in [dependency.noprelude or dependency.nounused for dependency in unit.dependencies] {
+    if true in [dependency.private or dependency.noprelude or dependency.nounused for dependency in unit.dependencies] {
       yield @["-Z", "unstable-options"]
     }
     if ! package.local {
@@ -774,6 +782,9 @@ pure compile_task(
 
   var env = base_env(settings, package)
   env["CARGO_CRATE_NAME"] = name
+  if package.standard {
+    env["RUSTC_BOOTSTRAP"] = "1"
+  }
   if is_executable(unit) {
     env["CARGO_BIN_NAME"] = unit.target.name
   }
@@ -929,7 +940,7 @@ pure script_task(
     env_file: env_file(settings, own),
     out_dir: f"{own.dir}/out",
     target_dir: settings.target_dir,
-    library_path: f"{artifact_dir(settings, "", unit.profile.name)?}:{capture.libdirs.get(capture.host)?}",
+    library_path: [artifact_dir(settings, "", unit.profile.name)?, @toolchain_dirs(capture, package, capture.host)?].join(":"),
     metadata:,
     plugins: [result_file(names.get(f"{entry}")?) for entry in closure.plugins],
     local: package.local,

@@ -445,7 +445,7 @@ export pure plan(space: workspace.Workspace, activated: features.Activated, goal
       features: finals[number].node.features,
       dependencies: [
         model.Dependency(
-          index: positions.get(f"{link.to}")?, extern_crate_name: link.extern_name, noprelude: false, nounused: false,
+          index: positions.get(f"{link.to}")?, extern_crate_name: link.extern_name, private: false, noprelude: false, nounused: false,
         ) for link in finals[number].links
       ],
     ) for number in order

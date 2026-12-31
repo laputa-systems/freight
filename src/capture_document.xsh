@@ -135,10 +135,18 @@ proc targets_with_main(manifest: Path) -> Result[List[Str], Error] {
   }
 }
 
+const LIBRARY_KINDS = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"]
+
+## Whether a target of these kinds is a package's library.
+export pure is_library_kind(kinds: List[Str]) -> Bool {
+  true in [kind in LIBRARY_KINDS for kind in kinds]
+}
+
 proc package_record(raw: PackageDetails, workspace_root: Path) -> Result[model.Package, Error] {
   let manifest = Path(raw.manifest_path)
   let root = manifest.parent()
-  let local = raw.source == null
+  let standard = model.is_standard(raw.id)
+  let local = raw.source == null and ! standard
   var env = version_parts(raw.version)
   env["CARGO_PKG_NAME"] = raw.name
   env["CARGO_PKG_AUTHORS"] = raw.authors.join(":")
@@ -149,18 +157,19 @@ proc package_record(raw: PackageDetails, workspace_root: Path) -> Result[model.P
   env["CARGO_PKG_LICENSE_FILE"] = raw.license_file ?? ""
   env["CARGO_PKG_README"] = raw.readme ?? ""
   env["CARGO_PKG_RUST_VERSION"] = raw.rust_version ?? ""
-  let library_kinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"]
   let kinds = [kind for target in raw.targets for kind in target.kind]
   model.Package(
     name: raw.name,
     root: root.display(),
     manifest_path: raw.manifest_path,
     local:,
+    standard:,
     links: raw.links ?? "",
     features: raw.features.keys(),
     lints: if local { package_lints(manifest, workspace_root)? } else { [] },
     env:,
-    has_lib: true in [kind in library_kinds for kind in kinds],
+    has_lib: is_library_kind(kinds),
+    has_proc_macro: "proc-macro" in kinds,
     has_build_script: "custom-build" in kinds,
     bins: [target.name for target in raw.targets if "bin" in target.kind],
     own_main: if local { targets_with_main(manifest)? } else { [] },
@@ -297,7 +306,7 @@ export proc document(
       records[package.id] = package_record(package, workspace_root)?
     }
   }
-  let manifests = [Path(package.manifest_path) for package in packages if package.source == null]
+  let manifests = [Path(package.manifest_path) for package in packages if package.source == null and ! model.is_standard(package.id)]
   let toolchain = Path(tools.toolchain)
   let deciding = [
     toolchain / "bin/rustc", toolchain / "lib", workspace_root / "Cargo.toml", workspace_root / "Cargo.lock", @manifests,
@@ -321,6 +330,7 @@ export proc document(
     split_debuginfo: tools.split_debuginfo,
     cfgs: tools.cfgs,
     libdirs: tools.libdirs,
+    builds_standard: true in [model.is_standard(unit.package) for unit in units],
     config_env: tools.config_env,
     packages: records,
     units:,
