@@ -148,6 +148,8 @@ test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
   # Otherwise the build's own order counts too.
   let build = builds.test_command(project, ["--no-run"])?[1..]
   run sh @build
+  let unmatched = [@build, "-E", "binary(nope)"]
+  test.eq((run.capture --text sh @unmatched).status.shell_code()?, 2, "a filter that matches nothing, also with --no-run")?
   test.eq(order(run_tests(project, arguments)?.records)[0..3], ["panics", "passes", "sees_an_orphan_end"], "a changed program before what takes long")?
 
   let failing = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=aborts) | test(=exits) | test(=panics)"]

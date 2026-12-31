@@ -51,7 +51,7 @@ Tests start while other programs are still being compiled. A unit test waits for
 
 A run starts with the tests that failed last time, the quickest first, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 
-A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.
+A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. For an example in documentation, the command runs all examples of the same item. The full output stays in `TARGET/.freight/test-run/output` until the next run.
 
 When a test ends or reaches its time limit, Freight kills the test's process group. When the run ends or is cancelled, it kills everything else that the tests started, on Linux also a process in a session of its own. A cancelled run then dies by the signal that it got. Until then a build of the same target directory waits, so that it cannot replace a program that is about to run. A test that starts Freight on that directory gets an error. The [differences from nextest](docs/differences.md#tests) are listed.
 

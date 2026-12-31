@@ -59,7 +59,9 @@ export proc carry_out(programs: List[discovery.Program], limits: Limits) -> Resu
         skipped += 1
         continue
       }
-      continue unless name != "" and event in ["discovered", "ok", "failed"]
+      # A timeout only says that the example runs for long.
+      continue when name == "" or event in ["started", "timeout"]
+      return Err(DoctestError.Failed(f"rustdoc says '{event}' about {name}, which Freight does not know")) unless event in ["discovered", "ok", "failed"]
 
       let place = tests.len()
       tests += [discovery.Test(program: index, name:, ignored: is_ignored or limits.ignored == discovery.Only)]

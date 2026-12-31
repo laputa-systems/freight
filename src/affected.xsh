@@ -80,11 +80,12 @@ proc outside(root: Str, sources: List[Str]) -> Result[Outside, Error] {
 ## The programs that the changes of the work tree at `project` since it left `base` can reach, files that git does not know included. A program is reached through the packages that it is compiled from, through paths in their sources that lead out of them, and through the binaries that they name. A file that belongs to no package can reach every program.
 export proc programs(project: Path, base: Str, plan: graph.Plan) -> Result[Affected, Error] {
   let top = git(project, ["rev-parse", "--show-toplevel"])?.trim()
-  let found_base = git(project, ["merge-base", base, "HEAD"])
-  if let Err(problem) = found_base {
-    return Err(AffectedError.NoBase(problem.message))
+  let fork = process.capture(process.command_argv("git", ["git", "-C", project.display(), "merge-base", base, "HEAD"]))?
+  if ! fork.status.ok {
+    let why = fork.stderr.decode_lossy().trim()
+    return Err(AffectedError.NoBase(if why == "" { f"{base} and HEAD have no commit in common" } else { why }))
   }
-  let commit = found_base?.trim()
+  let commit = fork.stdout.utf8()?.trim()
   let changed = [
     f"{top}/{name}" for name in [
       @files(Path(top), ["diff", "--name-only", "--no-renames", "-z", commit])?,

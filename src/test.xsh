@@ -44,7 +44,7 @@ const USAGE = """
     --format json                     print one JSON object for each test
     --project DIR, --toolchain DIR, --target-dir DIR, --wrapper PROGRAM, --build-jobs N   build with these
 
-  Ctrl-C kills the running tests and keeps the record for --failed.
+  Ctrl-C kills the running tests. Except with --doc, it keeps the record for --failed.
 
   example: freight test -p my-crate -E 'test(parses)' --no-fail-fast
   """
@@ -61,7 +61,7 @@ proc clean_up() [process, time, io, error] {
 
 # Die by the signal itself, so that a caller sees a cancelled run and not a failed one.
 proc cancel(signal: Str) [process, time, io, error] {
-  eprint f"freight test: cancelled by SIG{signal}. Run again with --failed for what has failed so far."
+  eprint f"freight test: cancelled by SIG{signal}. Except with --doc, --failed now runs what has failed so far."
   clean_up()
   process.set_signal_action(signal, "default")?
   process.kill(process.current_pid()?, signal:)?

@@ -34,9 +34,13 @@ test a_change_selects_every_package_that_it_can_reach { |ctx|
     {file: "base/Cargo.toml", reached: ALL},
     {file: "Cargo.lock", reached: ALL},
     {file: "notes.txt", reached: ALL},
+    {file: ".cargo/config.toml", reached: ALL},
+    {file: ".config/nextest.toml", reached: ALL},
+    {file: "base/rust-toolchain.toml", reached: ALL},
   ]
   for {file, reached: expected} in changes {
     let path = project.root / file
+    path.parent().mkdir(parents: true)?
     path.write((path.read_text() ?? "") + "\n")?
     let found = reached(project, "HEAD")?
     test.eq(found, expected, f"{file}: {found.join(", ")}")?
@@ -60,6 +64,15 @@ test a_change_selects_every_package_that_it_can_reach { |ctx|
   let refused = run.capture --text sh @unknown
   test.eq(refused.status.shell_code()?, 2, refused.stderr)?
   test.ok("origin/HEAD" in refused.stderr, refused.stderr)?
+
+  git(project, ["checkout", "-q", "--orphan", "apart"])
+  git(project, ["commit", "-qm", "another history"])
+  git(project, ["branch", "other"])
+  git(project, ["checkout", "-q", "--orphan", "again"])
+  git(project, ["commit", "-qm", "a third history"])
+  let unrelated = builds.test_command(project, ["--base", "other"])?[1..]
+  let without = run.capture --text sh @unrelated
+  test.ok(without.status.shell_code()? == 2 and "no commit in common" in without.stderr, without.stderr)?
 }
 
 test a_run_builds_only_what_a_change_can_reach { |ctx|

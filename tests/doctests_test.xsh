@@ -59,7 +59,7 @@ test a_run_takes_the_examples_that_its_arguments_select { |ctx|
     "noted/src/lib.rs - Ways (line 37) ok",
   ], ends(named).join("; "))?
 
-  let refusals = [["--failed"], ["-E", "all()"], ["--partition", "slice:1/2"], ["--stress", "2"], ["--no-run"], ["--lib"], ["with a space"]]
+  let refusals = [["--failed"], ["-E", "all()"], ["--partition", "slice:1/2"], ["--stress", "2"], ["--retries", "1"], ["--no-run"], ["--lib"], ["with a space"]]
   for arguments in refusals {
     let command = builds.test_command(project, ["--doc", @arguments])?[1..]
     let refused = run.capture --text sh @command
@@ -70,6 +70,16 @@ test a_run_takes_the_examples_that_its_arguments_select { |ctx|
     run.capture --text sh @command
   }
   test.ok(! flags.status.ok and "RUSTDOCFLAGS" in flags.stderr, flags.stderr)?
+
+  let command = builds.test_command(project, ["--doc", "-p", "quiet"])?[1..]
+  let none = run.capture --text sh @command
+  test.eq(none.status.shell_code()?, 0, f"a library without examples: {none.stderr}")?
+
+  let config = project.root / ".cargo/config.toml"
+  config.parent().mkdir(parents: true)?
+  config.write((config.read_text() ?? "") + "\n[build]\nrustdocflags = [\"--cfg\", \"other\"]\n")?
+  let configured = run.capture --text sh @command
+  test.ok(! configured.status.ok and "rustdocflags" in configured.stderr, configured.stderr)?
 }
 
 test a_cancelled_run_leaves_no_example_running { |ctx|
