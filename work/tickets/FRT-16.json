@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-16"
+  },
+  "title": "Build the standard library with the workspace",
+  "priority": "P2",
+  "state": "closed",
+  "resolution": "done",
+  "completion": {
+    "revision": "238f758ddf5876726fd843624c4eb543c78a85c9",
+    "verified": "Plans equal Cargo's for fz, srv, tm, e, jaq and fd. fz and srv built through crabc_cargo.xsh have Cargo's linkage receipt except for the program's own digest, and the linker got the same inputs in the same order."
+  },
+  "problem": "Repositories that link Crabc build with `-Z build-std` and set `CARGO_TARGET_<TRIPLE>_LINKER` and `_RUSTFLAGS` through Buildlib's `crabc_cargo.xsh`. Freight refuses both, so none of them can build or test their released configuration with it.",
+  "recommendation": "Plan the standard library's units from the toolchain's `rust-src` as Cargo does, and accept the variables that `crabc_cargo.xsh` sets. Compare the unit graphs of fz and srv first; they are small.",
+  "done_when": [
+    "The planned units of a repository that uses `crabc_cargo.xsh` equal Cargo's for a build and a test build.",
+    "Its Freight-built program has the same linkage receipt as Cargo's."
+  ],
+  "scope": [
+    "src",
+    "tests",
+    "docs/differences.md",
+    "docs/roadmap.md"
+  ]
+}

@@ -121,11 +121,40 @@ Checking XSH's kept plan and its tasks takes about 5 ms more than the check of a
 
 ### XSH as it is
 
-XSH took `fz` from a git source, which the planner refuses, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)). Of the five qualification workspaces only Tinyland still needs git sources (FRT-14).
+XSH took `fz` from a git source, which the planner refused then, until the owner chose to publish it in the fleet's registry as `laputa-fz` ([fz #83](https://github.com/laputa-systems/fz/pull/83)).
 
 On 2026-12-25 twelve plans of the unchanged master `ba7e3f2ce` were compared with Cargo's on nightly-2026-11-09, and all were equal: release and dev, with and without `--workspace`, for x86-64 and AArch64 musl, with all features on, and for `xsht` alone. They have 256 to 296 units.
 
 The cold release build took 1017 s with four jobs and 6 GB of memory on the busy shared host. It ran under a tracer, with no `cargo` on `PATH` and none among the started programs. This time can't be compared with Cargo's, because the two did not run side by side.
+
+### Git sources
+
+The planner reads git sources since 2026-12-31 (FRT-14). Publishing each such crate in the fleet's registry would have been the alternative, but at least ten repositories have git dependencies.
+
+These workspaces were planned as they are, `--workspace` for x86-64 musl, once as a build and once as a test build with nightly-2026-11-13. All plans equalled Cargo's:
+
+| Workspace | Units of the build | Units of the test build |
+| --- | ---: | ---: |
+| Stuff | 124 | 213 |
+| Tinyland | 180 | 222 |
+| XTTY | 71 | 84 |
+| harfrust | 52 | 124 |
+| xgit | 57 | 70 |
+| Vanadium | 110 | 230 |
+
+Tinyland's plans also stayed equal after an edit to a dev-dependency, to features and to a profile. FRT-17 lists what the planner still refuses in other repositories.
+
+### The standard library
+
+Repositories that link Crabc build the standard library with their program (`-Z build-std`), so the planner does this too since 2026-12-31 (FRT-16). It reads the library's workspace from the toolchain's `rust-src` and resolves it apart from the user's packages.
+
+Plans equalled Cargo's for fz, srv, tm, e, jaq and fd. rage was not compared, because its crates were not on the host. fz and srv were also built through Buildlib's `crabc_cargo.xsh`, once by Cargo and once by Freight:
+
+- The linker got the same 1,737 inputs in the same order for both builds of each program, apart from the hash in one file name.
+- Each pair of programs has the same size, 388,976 bytes for fz and 881,456 for srv, and the same linkage receipt except for the program's own digest. That differs because `-C metadata` does.
+- srv's 92 tests pass with `freight test -Z build-std=std`. fz's do not run, under nextest neither: its test program `foreground` has its own `main` and does not answer `--list`.
+
+The linker that Cargo gives to the host's libraries when host and target differ was checked by hand for AArch64. No test covers it.
 
 ### Kache's CI
 
@@ -298,7 +327,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | T4 | FRT-12 | Doctests, `--affected`, faster execution | Doctest outcomes equal Cargo's, and `--affected` never skips a package that a change can reach |
 | T5 | FRT-13 | The fleet's test jobs on Freight | Each repository's Cargo test and nextest path is removed once its replacement passes |
 
-**T0 on 2026-12-30:** four of the five workspaces are done. `freight.xsh --tests` builds and lists the test programs. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
+**T0 on 2026-12-30:** `freight.xsh --tests` builds and lists the test programs. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
 
 | Workspace | Compared |
 | --- | --- |
@@ -306,7 +335,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | Forge | `--workspace` (281 units) and `-p forge --test targets` |
 | Kache | `--workspace` (265 units) |
 | XSH | `--workspace` |
-| Tinyland | Not possible yet: it takes `img` and `kbvm` from git (FRT-14) |
+| Tinyland | `--workspace` (222 units), also after an edit to a dev-dependency, features and a profile |
 
 `fixtures/testing` keeps this in the test suite, also after an edit to a dev-dependency, a feature and a profile, and compares each compiler run and each program's working directory and environment with Cargo's. Kache's 104 test programs were built under a tracer in 110 s with six jobs and no `cargo` among the started programs.
 
@@ -319,7 +348,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | Forge | The same 4,861 tests and outcomes. Three fail under both on that host |
 | Crabc | Open: its tests need its container's linker |
 | XSH | The same 6,404 tests and outcomes without the Graviola crates. 56 fail under both on that host |
-| Tinyland | Not possible yet (FRT-14) |
+| Tinyland | The same 774 tests and outcomes in its test container. Three fail under both there |
 
 Kache's warm suite took a median of 214 s with Freight and 231 s with nextest over five interleaved pairs. The host was busy, so only the order of the two says something. Freight used more CPU time in each pair. A warm run of one of Kache's tests took a median of 156 ms, and 149 ms with nextest.
 
@@ -354,6 +383,7 @@ The host was busy, so read the difference within each pair: 11 to 22% less time 
 | Crabc | 1, with the same outcome |
 | Kache | 6, with the same outcomes |
 | XSH | 5, with the same outcomes. One in the vendored Graviola fails under both |
+| Tinyland | 2, with the same outcomes |
 | Forge, Stuff | None under either |
 
 `fixtures/examples` has the other kinds of example. `fixtures/reach` checks `--affected` after edits to source, a manifest, the lockfile, a build script and a file outside any package. Planned for real changes, it takes 75 of Kache's 104 test programs for the last twelve merges there, and 31 to 34 of XSH's 73 for changes in `xshi`. A change to `Cargo.lock` takes all of them.

@@ -1,0 +1,12 @@
+[package]
+name = "lone"
+version = "1.2.3"
+edition = "2018"
+
+[features]
+default = ["absent"]
+absent = []
+loud = []
+
+[lib]
+crate-type = ["lib", "cdylib"]

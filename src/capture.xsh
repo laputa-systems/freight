@@ -2,11 +2,12 @@
 use capture_document
 use capture_model as model
 use profiles
+use tables
 
 ## Input that Freight does not replay.
 error CaptureError = Unsupported | Malformed
 
-type RawDependency = {index: Int, extern_crate_name: Str, noprelude: Bool, nounused: Bool}
+type RawDependency = {index: Int, extern_crate_name: Str, public: Bool?, noprelude: Bool, nounused: Bool}
 
 type RawProfile = {
   name: Str,
@@ -31,6 +32,7 @@ type RawUnit = {
   profile: RawProfile,
   platform: Str?,
   mode: Str,
+  is_std: Bool?,
   features: List[Str],
   dependencies: List[RawDependency],
 }
@@ -43,7 +45,7 @@ type NamedWord = {Named: Str}
 
 type RawMetadata = {packages: List[capture_document.PackageDetails], workspace_root: Str}
 
-const UNIT_FIELDS = ["pkg_id", "target", "profile", "platform", "mode", "features", "dependencies"]
+const UNIT_FIELDS = ["pkg_id", "target", "profile", "platform", "mode", "features", "dependencies", "is_std"]
 const PROFILE_FIELDS = [
   "name", "opt_level", "lto", "codegen_backend", "codegen_units", "debuginfo", "split_debuginfo", "debug_assertions",
   "overflow_checks", "rpath", "incremental", "panic", "strip", "trim_paths",
@@ -84,7 +86,17 @@ pure debuginfo_word(value: Any) -> Result[Str, Error] {
   }
 }
 
-pure checked_unit(raw: Any) -> Result[model.BuildUnit, Error] {
+pure package_id(unit: RawUnit) -> Str {
+  if unit.is_std ?? false { model.standard(unit.pkg_id) } else { unit.pkg_id }
+}
+
+# Whether the package with `manifest` says which of its dependencies its API shows.
+proc has_public_dependencies(manifest: Path) -> Result[Bool, Error] {
+  "public-dependency" in tables.words(toml.read(manifest)?.require(Map[Any])?, "cargo-features")?
+}
+
+# `telling` are the packages whose API may show only their public dependencies.
+pure checked_unit(raw: Any, telling: Set[Str]) -> Result[model.BuildUnit, Error] {
   capture_document.known_fields("a unit", raw, UNIT_FIELDS)?
   let unit = raw.require(RawUnit)?
   let what = f"{unit.pkg_id} ({unit.target.name})"
@@ -104,13 +116,16 @@ pure checked_unit(raw: Any) -> Result[model.BuildUnit, Error] {
   }
   let {kind, crate_types, src_path, edition, ..} = unit.target
   let {name, opt_level, lto, debug_assertions, overflow_checks, rpath, incremental, panic, ..} = unit.profile
+  let package = package_id(unit)
+  let is_library = capture_document.is_library_kind(kind)
   let dependencies = [
     model.Dependency(
-      index: dep.index, extern_crate_name: dep.extern_crate_name, noprelude: dep.noprelude, nounused: dep.nounused,
+      index: dep.index, extern_crate_name: dep.extern_crate_name,
+      private: package in telling and is_library and ! (dep.public ?? false), noprelude: dep.noprelude, nounused: dep.nounused,
     ) for dep in unit.dependencies
   ]
   model.BuildUnit(
-    package: unit.pkg_id,
+    package:,
     target: model.Target(kind:, crate_types:, name: unit.target.name, src_path:, edition:),
     profile: model.Profile(
       name:, opt_level:, lto:, debug_assertions:, overflow_checks:, rpath:, incremental:, panic:,
@@ -157,6 +172,14 @@ pure requested_target(arguments: List[Str]) -> Result[Str, Error] {
   if found.is_empty() { "" } else { found[0] }
 }
 
+# Cargo looks for the settings that name the crates' source in the current directory, so this runs in the project.
+proc standard_packages(cargo: Path, toolchain: Path, project: Path) -> Result[List[capture_document.PackageDetails], Error] {
+  let manifest = model.library(toolchain) / "Cargo.toml"
+  let printed = cd (project) { run.text $cargo metadata --format-version 1 --locked --offline --all-features --manifest-path $manifest }?
+  let packages = json.decode(printed)?.require(RawMetadata)?.packages
+  [{...package, id: model.standard(package.id)} for package in packages]
+}
+
 ## Capture the build that `cargo build CARGO_ARGS` does in `project` with the toolchain at `toolchain`, and write it to `out`. With a `--` among CARGO_ARGS it is `cargo rustc CARGO_ARGS`, and with `--tests` it is `cargo test --no-run CARGO_ARGS`.
 cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args: List[Str]) {
   let cargo = toolchain / "bin/cargo"
@@ -178,16 +201,26 @@ cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args
   if raw_graph.version != 1 {
     fail f"unsupported unit graph version {raw_graph.version}"
   }
-  let units = [checked_unit(unit)? for unit in raw_graph.units]
   let metadata = json.decode(documents.metadata)?.require(RawMetadata)?
+  let used = set.from([package_id(unit.require(RawUnit)?) for unit in raw_graph.units])
+  let packages = if true in [model.is_standard(id) for id in used] {
+    metadata.packages.extend(standard_packages(cargo, toolchain, project)?)
+  } else {
+    metadata.packages
+  }
+  let telling = set.from([
+    package.id for package in packages if package.id in used and has_public_dependencies(Path(package.manifest_path))?
+  ])
+  let units = [checked_unit(unit, telling)? for unit in raw_graph.units]
   let config = json.decode(documents.config)?.require(Map[Any])?
 
-  let requested = requested_target(own_args)?
-  let tools = capture_document.compiler(toolchain, config, requested, capture_document.environment_rustflags()?)?
+  let given = capture_document.environment()?
+  let requested = capture_document.requested(given, requested_target(own_args)?)
+  let tools = capture_document.compiler(toolchain, config, requested, given)?
   let workspace = toml.read(Path(metadata.workspace_root) / "Cargo.toml")?.require(Map[Any])?
   let profile = profiles.chosen(workspace, config, units[raw_graph.roots[0]].profile.name)?
   let capture = capture_document.document(
-    tools, project, Path(metadata.workspace_root), metadata.packages, units, raw_graph.roots, profile.release, root_flags,
+    tools, project, Path(metadata.workspace_root), packages, units, raw_graph.roots, profile.release, root_flags,
   )?
   capture_document.save(capture, out)?
 }

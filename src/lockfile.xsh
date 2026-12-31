@@ -1,9 +1,10 @@
 ##! Cargo.lock, version 4.
 use crates
+use git_checkout
 use semver
 use tables
 
-## A locked package. A package without a `source` is a directory of the workspace, and only one with a source has a `checksum`. `order` sorts as Cargo orders packages, and `dependencies` holds the keys of others.
+## A locked package. A package without a `source` is a directory of the workspace, and only one from a registry has a `checksum`. `order` sorts as Cargo orders packages, and `dependencies` holds the keys of others.
 export type Locked = {name: Str, version: Str, source: Str, checksum: Str, order: Str, dependencies: List[Str]}
 
 type RawLocked = {name: Str, version: Str, source: Str?, checksum: Str?, dependencies: List[Str]?}
@@ -54,10 +55,34 @@ export proc read(file: Path) -> Result[Map[Locked], Error] {
   packages
 }
 
-## The locked packages that are not directories of the workspace.
+## Whether a package with this source comes from a git repository.
+export pure is_git(source: Str) -> Bool {
+  source.starts_with("git+")
+}
+
+## What a manifest says about where a package comes from. A lockfile adds the commit of a git source.
+export pure declared(source: Str) -> Str {
+  if is_git(source) { source.split("#")[0] } else { source }
+}
+
+## The full id of a git source's commit.
+export pure commit(source: Str) -> Str {
+  source.split("#")[-1]
+}
+
+## The commits that the lockfile takes packages from.
+export pure commits(locked: Map[Locked]) -> List[git_checkout.Commit] {
+  let sources = set.from([item.source for item in locked.values() if is_git(item.source)])
+  [
+    git_checkout.Commit(url: declared(source).replace("git+", with: "").split("?")[0], id: commit(source))
+    for source in sources
+  ]
+}
+
+## The locked packages from registries.
 export pure external(locked: Map[Locked]) -> List[crates.Crate] {
   [
     crates.Crate(name: item.name, version: item.version, source: item.source, sha256: item.checksum)
-    for item in locked.values() if item.source != ""
+    for item in locked.values() if item.source != "" and ! is_git(item.source)
   ]
 }

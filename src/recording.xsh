@@ -1,11 +1,13 @@
 ##! Records the programs a build starts, and compares two recorded builds unit by unit.
 
+use capture_document
+
 ## A recording that cannot be compared.
 export error RecordError = Malformed
 
 # The only inherited variables a recorded build sees, so that a trace never holds a credential.
 const PASSED = [
-  "PATH", "HOME", "XDG_CACHE_HOME", "RUNNER_TEMP", "LANG", "TMPDIR", "RUSTC", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+  "PATH", "HOME", "CARGO_HOME", "XDG_CACHE_HOME", "RUNNER_TEMP", "LANG", "TMPDIR", "RUSTC", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
   "CARGO_UNSTABLE_FEATURE_UNIFICATION", "CARGO_RESOLVER_FEATURE_UNIFICATION", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_JOBS",
   "XSH_MODULE_PATH", "FREIGHT_FIXTURE_MODE", "FREIGHT_FIXTURE_AMBIENT", "KACHE_CACHE_DIR", "KACHE_CONFIG",
   "KACHE_HOST_CONFIG", "KACHE_RUNTIME_DIR", "KACHE_SOCKET_PATH",
@@ -64,6 +66,10 @@ export proc record(trace: Path, cwd: Path, command: List[Str]) [fs, process, env
       Ok(value) => { passed[name] = bytes.from_text(value) }
       Err(_) => {}
     }
+  }
+  let settings = capture_document.environment()?.settings
+  for name in settings.keys() {
+    passed[name] = bytes.from_text(settings[name])
   }
   let status = process.run(process.command_argv("strace", argv, cwd:, env: passed, env_clear: true))?
 

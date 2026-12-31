@@ -7,9 +7,14 @@
   },
   "title": "Plan workspaces with git dependencies",
   "priority": "P2",
-  "state": "open",
-  "problem": "Tinyland takes `img` and `kbvm` from git at pinned commits. The planner refuses git sources, so Tinyland's plan cannot be compared with Cargo's and FRT-8 cannot close.",
-  "recommendation": "Prefer publishing both crates in the fleet's registry, as was done for `laputa-fz`, and pin Tinyland to them. Add a git source to Buildlib's crate fetch only if that is declined.",
+  "state": "closed",
+  "resolution": "done",
+  "completion": {
+    "revision": "d147df5af10b2ff7f16c7bbbdedc8be507695854",
+    "verified": "Tinyland's planned test units (222) equal Cargo's, also after an edit to a dev-dependency, to features and to a profile. Its 774 tests end as under nextest."
+  },
+  "problem": "Tinyland takes `img` and `kbvm` from git at pinned commits, and at least nine other repositories, Stuff among them, have git dependencies. The planner refused git sources, so their plans could not be compared with Cargo's.",
+  "recommendation": "Check the locked commits out with Buildlib's `git_checkout.xsh` and read their packages as Cargo does. Publishing each crate in the fleet's registry instead would have to be repeated for every repository.",
   "done_when": [
     "Tinyland's planned test units equal those of `cargo test --no-run --unit-graph`, also after an edit to a dev-dependency, a feature and a profile."
   ],

@@ -4,7 +4,7 @@ Freight builds the fleet's Rust projects without running Cargo. It is written in
 
 Projects keep their `Cargo.toml` and `Cargo.lock`. Freight plans the compiler runs, [Buildlib](https://github.com/laputa-systems/buildlib) executes them, and [Forge](https://github.com/laputa-systems/forge) or rustc with LLVM compiles. [Kache](https://github.com/joshuarli/kache) caches the results.
 
-**State:** an experiment. It builds Forge's tool, Kache and XSH correctly from a plan that Cargo makes, and builds XSH as fast as Cargo with Kache does. Making that plan without Cargo is the work in progress. Nothing depends on Freight yet, and Cargo remains the fleet's build tool. `freight test` builds a workspace's tests and runs them as nextest does, and the [roadmap](docs/roadmap.md#tests-replacing-cargo-test-and-nextest) says what is left before it replaces `cargo test` and nextest. The [roadmap](docs/roadmap.md) also has the measurements and the next steps.
+**State:** an experiment. It plans and builds Forge's tool, Kache and XSH correctly without Cargo, and builds XSH as fast as Cargo with Kache does. Nothing depends on Freight yet, and Cargo remains the fleet's build tool. `freight test` builds a workspace's tests and runs them as nextest does, and the [roadmap](docs/roadmap.md#tests-replacing-cargo-test-and-nextest) says what is left before it replaces `cargo test` and nextest. The [roadmap](docs/roadmap.md) also has the measurements and the next steps.
 
 ## Observe a build
 
@@ -35,6 +35,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `--run-ignored only`, `--run-ignored all` | runs ignored tests |
 | `--partition slice:2/3` | runs the second of three shards |
 | `--release`, `--cargo-profile NAME` | builds with a profile of `Cargo.toml` other than `test` |
+| `-Z build-std=CRATES`, `-Z build-std-features=FEATURES` | builds the standard library too, as Cargo does. It needs `--target`. |
 | `--profile NAME`, `--retries N`, `--test-threads N`, `--no-fail-fast`, `--failure-output WHEN` | as in nextest |
 | `--stress N` | runs the selection N times |
 | `--list`, `--no-run` | lists the tests, or only builds them and prints the programs |

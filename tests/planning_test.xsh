@@ -220,12 +220,43 @@ test a_planned_build_runs_what_cargo_runs { |ctx|
   }
 }
 
+proc libraries(dir: Path) -> Result[List[Str], Error] {
+  [entry.name for entry in fs.children(dir)? if entry.name.starts_with("lib") and ! entry.name.ends_with(".d")] |> sort
+}
+
+test a_crate_type_that_the_target_cannot_have_is_left_out { |ctx|
+  for flag in ["+crt-static", "-crt-static"] {
+    let project = builds.fixture(ctx, "libraries")?
+    let config = project.root / ".cargo/config.toml"
+    config.parent().mkdir()?
+    config.write(f"[target.{project.host}]\nrustflags = [\"-C\", \"target-feature={flag}\"]\n")
+    let _ = builds.same(project, RELEASE, flag)?
+    let _ = builds.capture(project, [])?
+    let pair = builds.both(project, [])?
+    builds.same_runs(project, pair.cargo, pair.freight, flag)?
+    let theirs = libraries(builds.target(project, "cargo") / "release")?
+    let ours = libraries(builds.target(project, "freight") / "release")?
+    test.eq(ours, theirs, f"{flag}: {ours.join(" ")} and {theirs.join(" ")}")?
+  }
+}
+
+test a_library_without_any_crate_type_that_the_target_can_have_is_refused { |ctx|
+  let project = builds.fixture(ctx, "libraries")?
+  let types = "[\"cdylib\", \"staticlib\", \"rlib\"]"
+  builds.apply(project, {name: "only a shared library", file: "both/Cargo.toml", old: types, new: "[\"cdylib\"]"})?
+  builds.apply(project, {name: "no dependent", file: "app/Cargo.toml", old: "both = { path = \"../both\" }", new: ""})?
+  builds.apply(project, {name: "no dependent in the lockfile", file: "Cargo.lock", old: "dependencies = [\n \"both\",\n]\n", new: ""})?
+  let command = builds.plan_command(project, ["--workspace", "--target", AARCH64])?[1..]
+  let planned = run.capture --text sh @command
+  test.ok(f"both is a cdylib, which {AARCH64} cannot produce" in planned.stderr, planned.stderr)?
+}
+
 test what_the_planner_does_not_know_is_an_error_that_names_it { |ctx|
   let refusals: List[Refusal] = [
     {edit: {name: "manifest key", file: "app/Cargo.toml", old: "[features]", new: "[hints]\nmostly-used = true\n\n[features]"}, message: "'mostly-used'"},
     {edit: {name: "package key", file: "app/Cargo.toml", old: "[lints]", new: "forced-target = \"x\"\n\n[lints]"}, message: "'forced-target'"},
+    {edit: {name: "workspace elsewhere", file: "app/Cargo.toml", old: "[lints]", new: "workspace = \"../other\"\n\n[lints]"}, message: "the workspace that "},
     {edit: {name: "dependency key", file: "app/Cargo.toml", old: "shapes = { version = \"2\",", new: "shapes = { version = \"2\", artifact = \"bin\","}, message: "'artifact'"},
-    {edit: {name: "git dependency", file: "app/Cargo.toml", old: "shapes = { version = \"2\",", new: "shapes = { git = \"https://example.com/shapes\","}, message: "'git'"},
     {edit: {name: "platform condition", file: "app/Cargo.toml", old: "cfg(any(windows,", new: "cfg(any(windows = 1,"}, message: "windows = 1"},
     {edit: {name: "target key", file: "app/Cargo.toml", old: "name = \"listed\"", new: "name = \"listed\"\nfilename = \"x\""}, message: "'filename'"},
     {edit: {name: "profile key", file: "Cargo.toml", old: "lto = \"off\"", new: "lto = \"off\"\nrustflags = []"}, message: "'rustflags'"},
@@ -329,11 +360,15 @@ test arguments_and_variables_that_change_a_build_are_not_ignored { |ctx|
   let refused = run.capture --text sh @command
   test.ok("the argument --example" in refused.stderr, refused.stderr)?
   let plain = builds.plan_command(project, [])?[1..]
-  for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_REGISTRIES_PRIVATE_INDEX", "CARGO_RESOLVER_FEATURE_UNIFICATION"] {
+  for name in ["CARGO_PROFILE_RELEASE_LTO", "CARGO_BUILD_RUSTFLAGS", "CARGO_HOST_LINKER", "CARGO_HOST_RUNNER", "CARGO_REGISTRIES_PRIVATE_INDEX", "CARGO_RESOLVER_FEATURE_UNIFICATION"] {
     let variables: Map[Str] = {}
     let answer = env (variables.set(name, "x")) {
       run.capture --text sh @plain
     }?
     test.ok(! answer.status.ok and name in answer.stderr, f"{name}: {answer.stderr}")?
   }
+  let linker = f"CARGO_TARGET_{project.host.upper().replace("-", with: "_")}_LINKER"
+  let nameless: Map[Str] = {[linker]: ""}
+  let answer = env (nameless) { run.capture --text sh @plain }
+  test.ok(! answer.status.ok and f"{linker} is empty" in answer.stderr, answer.stderr)?
 }

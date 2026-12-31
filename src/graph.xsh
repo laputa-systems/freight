@@ -267,12 +267,18 @@ pure file_suffix(unit: model.BuildUnit, hash: Str) -> Str {
   if has_own_name and ! is_test(unit) { "" } else { f"-{hash}" }
 }
 
-pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+# The compiler leaves out what the target cannot be given.
+pure produced(capture: model.Capture, unit: model.BuildUnit) -> List[Str] {
+  let impossible = capture.impossible.get(unit.platform) ?? []
+  [crate_type for crate_type in crate_types(unit) if crate_type not in impossible]
+}
+
+pure output_files(unit: model.BuildUnit, names: Names, types: List[Str]) -> Result[List[Str], Error] {
   let name = crate_name(unit.target)
   let suffix = file_suffix(unit, names.hash)
   let base = f"{names.dir}/out/lib{name}{suffix}"
   collect {
-    for crate_type in crate_types(unit) {
+    for crate_type in types {
       yield match crate_type {
         "bin" => f"{names.dir}/out/{name}{suffix}"
         "lib" => f"{base}.rlib"
@@ -285,6 +291,10 @@ pure link_outputs(unit: model.BuildUnit, names: Names) -> Result[List[Str], Erro
       }
     }
   }
+}
+
+pure link_outputs(capture: model.Capture, unit: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+  output_files(unit, names, produced(capture, unit))
 }
 
 pure has_metadata(unit: model.BuildUnit) -> Bool {
@@ -314,13 +324,11 @@ pure early_dependencies(units: List[model.BuildUnit], names: Map[Names]) -> Resu
   early
 }
 
-pure extern_files(unit: model.BuildUnit, dependency: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
+pure extern_files(capture: model.Capture, unit: model.BuildUnit, dependency: model.BuildUnit, names: Names) -> Result[List[Str], Error] {
   if needs_only_metadata(unit, dependency) {
     return [metadata_output(dependency, names)]
   }
-  let linkable = [
-    file for file in link_outputs(dependency, names)? if ! file.ends_with(".a")
-  ]
+  let linkable = output_files(dependency, names, [name for name in produced(capture, dependency) if name in LINKABLE])?
   if has_metadata(dependency) { linkable.push(metadata_output(dependency, names)) } else { linkable }
 }
 
@@ -337,8 +345,7 @@ pure lto_words(mode: Str) -> List[Str] {
 
 pure profile_words(capture: model.Capture, unit: model.BuildUnit, mode: Str) -> List[Str] {
   let profile = unit.profile
-  let triple = if unit.platform == "" { capture.host } else { unit.platform }
-  let supported = capture.split_debuginfo.get(triple) ?? []
+  let supported = capture.split_debuginfo.get(unit.platform) ?? []
   collect {
     if profile.opt_level != "0" {
       yield @["-C", f"opt-level={profile.opt_level}"]
@@ -485,8 +492,10 @@ export pure env_dir(settings: Settings) -> Path {
   Path(settings.target_dir) / ".freight/env"
 }
 
+# With settings of its own for the host, Cargo still names the linker of the host's triple to the host's libraries and script runs, but only when that triple was requested as well.
 pure linker_for(capture: model.Capture, unit: model.BuildUnit) -> Str {
-  capture.linkers.get(if unit.platform == "" { capture.host } else { unit.platform }) ?? ""
+  let uses_triple = unit.platform == "" and capture.host_apart and (is_run(unit) or ! for_host(unit))
+  capture.linkers.get(if uses_triple { capture.host } else { unit.platform }) ?? ""
 }
 
 # Where a test can write files, below the directory of its platform.
@@ -500,14 +509,9 @@ pure program_paths(settings: Settings, package: model.Package, unit: model.Build
   {["CARGO_BIN_EXE_" + name]: f"{dir}/{name}" for name in package.bins}
 }
 
-pure runner_for(capture: model.Capture, triple: Str) -> Result[List[Str], Error] {
-  for target in capture.runners.keys() {
-    if target.starts_with("cfg(") {
-      return Err(GraphError.Unsupported(f"configuration target.'{target}'.runner"))
-    }
-  }
+pure runner_for(capture: model.Capture, platform: Str) -> Result[List[Str], Error] {
   let none: List[Str] = []
-  let words = capture.runners.get(triple) ?? none
+  let words = capture.runners.get(platform) ?? none
   if ! words.is_empty() and "/" in words[0] and ! words[0].starts_with("/") {
     return Err(GraphError.Unsupported(f"the runner {words[0]}, a path that depends on where it is configured"))
   }
@@ -547,7 +551,6 @@ pure test_programs(
 
       let package = package_of(capture, unit)?
       let own = names.get(f"{index}")?
-      let triple = if unit.platform == "" { capture.host } else { unit.platform }
       let root = artifact_dir(settings, unit.platform, unit.profile.name)?
       let shared = [
         names.get(f"{other}")?.dir + "/out" for other in range(capture.units.len())
@@ -559,9 +562,9 @@ pure test_programs(
         package: package.name,
         kind: if is_library(unit) { "lib" } else { unit.target.kind[0] },
         target: unit.target.name,
-        executable: link_outputs(unit, own)?[0],
+        executable: link_outputs(capture, unit, own)?[0],
         arguments: [],
-        runner: runner_for(capture, triple)?,
+        runner: runner_for(capture, unit.platform)?,
         cwd: package.root,
         env: {...base_env({...settings, config_env: {}}, package), ...programs},
         defaults: settings.config_env,
@@ -571,7 +574,7 @@ pure test_programs(
         ],
         searched:,
         root:,
-        library_dirs: [root, @shared, capture.libdirs.get(triple)?],
+        library_dirs: [root, @shared, @toolchain_dirs(capture, package, unit.platform)?],
         scratch: if is_integration { scratch_dir(settings, unit) } else { "" },
         own_main: has_own_main(package, unit),
         needs: [own.task, @scripts_done, @if is_integration { binaries } else { [] }],
@@ -581,19 +584,24 @@ pure test_programs(
   }
 }
 
-pure extern_words(units: List[model.BuildUnit], unit: model.BuildUnit, names: Map[Names]) -> Result[List[Str], Error] {
+# Where a program of `package` finds the toolchain's shared libraries. Cargo keeps them away from a standard library that it builds itself, except for procedural macros.
+pure toolchain_dirs(capture: model.Capture, package: model.Package, platform: Str) -> Result[List[Str], Error] {
+  if capture.builds_standard and ! package.has_proc_macro { [] } else { [capture.libdirs.get(platform)?] }
+}
+
+pure extern_words(capture: model.Capture, unit: model.BuildUnit, names: Map[Names]) -> Result[List[Str], Error] {
   collect {
     for dependency in unit.dependencies {
-      let other = units[dependency.index]
+      let other = capture.units[dependency.index]
       continue unless is_linkable(other)
 
       let options = [
         word for {word, set} in [
-          {word: "noprelude", set: dependency.noprelude}, {word: "nounused", set: dependency.nounused},
+          {word: "priv", set: dependency.private}, {word: "noprelude", set: dependency.noprelude}, {word: "nounused", set: dependency.nounused},
         ] if set
       ]
       let prefix = if options.is_empty() { "" } else { options.join(",") + ":" }
-      for file in extern_files(unit, other, names.get(f"{dependency.index}")?)? {
+      for file in extern_files(capture, unit, other, names.get(f"{dependency.index}")?)? {
         yield @["--extern", f"{prefix}{dependency.extern_crate_name}={file}"]
       }
     }
@@ -621,7 +629,7 @@ pure doctests(
       continue unless is_doctest(unit)
 
       let package = package_of(capture, unit)?
-      let runner = runner_for(capture, if unit.platform == "" { capture.host } else { unit.platform })?
+      let runner = runner_for(capture, unit.platform)?
       let linker = linker_for(capture, unit)
       let root = artifact_dir(settings, "", unit.profile.name)?
       let arguments = collect {
@@ -643,7 +651,7 @@ pure doctests(
         if linker != "" {
           yield @["-C", f"linker={linker}"]
         }
-        yield @extern_words(capture.units, unit, names)?
+        yield @extern_words(capture, unit, names)?
         if "proc-macro" in unit.target.kind {
           yield @["--extern", "proc_macro"]
         }
@@ -669,7 +677,7 @@ pure doctests(
         ],
         searched: [result_file(name) for name in runs],
         root:,
-        library_dirs: [root, capture.libdirs.get(capture.host)?],
+        library_dirs: [root, @toolchain_dirs(capture, package, "")?],
         scratch: "",
         own_main: false,
         needs: [
@@ -740,17 +748,20 @@ pure compile_task(
     if unit.profile.strip != "none" {
       yield @["-C", f"strip={unit.profile.strip}"]
     }
+    if package.standard {
+      yield @["-Z", "force-unstable-if-unmarked"]
+    }
     for dir in search_dirs(units, index, names)? {
       yield @["-L", f"dependency={dir}"]
     }
     if unit.platform != "" {
       yield @["-L", f"dependency={artifact_dir(settings, "", unit.profile.name)?}/build/{package.name}/{own.hash}/out"]
     }
-    yield @extern_words(units, unit, names)?
+    yield @extern_words(capture, unit, names)?
     if "proc-macro" in unit.target.kind {
       yield @["--extern", "proc_macro"]
     }
-    if true in [dependency.noprelude or dependency.nounused for dependency in unit.dependencies] {
+    if true in [dependency.private or dependency.noprelude or dependency.nounused for dependency in unit.dependencies] {
       yield @["-Z", "unstable-options"]
     }
     if ! package.local {
@@ -766,6 +777,9 @@ pure compile_task(
 
   var env = base_env(settings, package)
   env["CARGO_CRATE_NAME"] = name
+  if package.standard {
+    env["RUSTC_BOOTSTRAP"] = "1"
+  }
   if is_executable(unit) {
     env["CARGO_BIN_NAME"] = unit.target.name
   }
@@ -777,7 +791,7 @@ pure compile_task(
   }
   env = {...env, ...script_output(units, unit, names)?}
 
-  let linked = link_outputs(unit, own)?
+  let linked = link_outputs(capture, unit, own)?
   let dir = artifact_dir(settings, unit.platform, unit.profile.name)?
   let into = if "example" in unit.target.kind { f"{dir}/examples" } else { dir }
   let uplift = if is_test(unit) {
@@ -841,13 +855,12 @@ pure compile_task(
 }
 
 pure cfg_env(capture: model.Capture, unit: model.BuildUnit) -> Map[Str] {
-  let triple = if unit.platform == "" { capture.host } else { unit.platform }
   var values: Map[List[Str]] = {feature: unit.features}
   if unit.profile.debug_assertions {
     values["debug_assertions"] = []
   }
   let none: List[Str] = []
-  for line in capture.cfgs.get(triple) ?? none {
+  for line in capture.cfgs.get(unit.platform) ?? none {
     let cut = line.split("=")
     continue when cut[0] == "debug_assertions"
 
@@ -921,7 +934,7 @@ pure script_task(
     env_file: env_file(settings, own),
     out_dir: f"{own.dir}/out",
     target_dir: settings.target_dir,
-    library_path: f"{artifact_dir(settings, "", unit.profile.name)?}:{capture.libdirs.get(capture.host)?}",
+    library_path: [artifact_dir(settings, "", unit.profile.name)?, @toolchain_dirs(capture, package, "")?].join(":"),
     metadata:,
     plugins: [result_file(names.get(f"{entry}")?) for entry in closure.plugins],
     local: package.local,

@@ -1,0 +1,24 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-17"
+  },
+  "title": "Plan the workspaces that the planner still refuses",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Four repositories use something that the planner names as an error: graviola has `[[patch.unused]]` in `Cargo.lock`, ctrs has relative paths under `[env]` in its Cargo configuration, webpki's test build has two units that differ only in their dependencies (`typify-impl`), and Manganese has `cargo-features` with `rustflags` in a profile.",
+  "recommendation": "Take them one at a time, each with a fixture. Leave Manganese for last: `profile-rustflags` is unstable in Cargo.",
+  "done_when": [
+    "The plans of graviola, ctrs and webpki equal Cargo's for a build and a test build.",
+    "Manganese's plan equals Cargo's, or docs/differences.md says why it is refused."
+  ],
+  "scope": [
+    "src",
+    "tests",
+    "fixtures",
+    "docs/differences.md",
+    "docs/roadmap.md"
+  ]
+}
