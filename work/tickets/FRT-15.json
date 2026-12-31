@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/freight",
+    "id": "FRT-15"
+  },
+  "title": "Build Kache's Linux releases with Freight",
+  "priority": "P1",
+  "state": "open",
+  "problem": "Kache's CI builds its Linux release binaries with Cargo and again with Freight, and ships Cargo's. Five code changes passed on Freight's binaries. The median build misses the speed gate by 3 s on x86_64 and 5 s on ARM64.",
+  "recommendation": "If the owner accepts the miss, make Freight's job the one whose binaries Kache tests and releases, and delete the Cargo build of the same binaries together with the paired measurement.",
+  "done_when": [
+    "A Kache release ships Linux binaries that Freight built, and its CI has no second build of them with Cargo.",
+    "The time from a push to tested release binaries is no longer than before the change."
+  ],
+  "scope": [
+    "docs/roadmap.md"
+  ],
+  "decision_ids": [
+    "FRT-15/kache"
+  ]
+}

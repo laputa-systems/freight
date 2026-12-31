@@ -183,6 +183,21 @@ In every run both tools hit their exact dependency cache and ran the same 26 rus
 
 These are replays of one tree, so they don't count toward the five code changes. Those must still come from Kache's ordinary work, and Cargo stays in production until then.
 
+**2026-12-30. Five code changes pass on both architectures, and Freight's median is 3 s and 5 s slower.** These are Kache's own changes, in the order they landed, each built with Freight `c4f39a4a` beside Cargo on the same runner. Seconds are Cargo, then Freight:
+
+| Change | Run | x86_64 | ARM64 |
+| --- | --- | --- | --- |
+| [#369](https://github.com/joshuarli/kache/pull/369) | [52599273315](https://github.com/joshuarli/kache/actions/runs/52599273315) | 238, 242 | 225, 231 |
+| [#370](https://github.com/joshuarli/kache/pull/370) | [52609026187](https://github.com/joshuarli/kache/actions/runs/52609026187) | 257, 256 | 215, 219 |
+| [#372](https://github.com/joshuarli/kache/pull/372) | [52617776630](https://github.com/joshuarli/kache/actions/runs/52617776630) | 144, 146 | 218, 223 |
+| [#374](https://github.com/joshuarli/kache/pull/374) | [52625055914](https://github.com/joshuarli/kache/actions/runs/52625055914) | 232, 235 | 215, 216 |
+| [#375](https://github.com/joshuarli/kache/pull/375) | [52643969241](https://github.com/joshuarli/kache/actions/runs/52643969241) | 221, 222 | 237, 232 |
+| Median | | 232, 235 | 218, 223 |
+
+The end-to-end fixtures and both compiler oracles passed on Freight's binaries in all five. The first four runs are those of the pull requests, and the last is main's. The ARM64 job of #375's pull request failed once in the measurement step, after Freight had built. Cancellation, hardening and reproducibility were shown by the replays above.
+
+So every gate passes except speed, which misses by 1.3% on x86_64 and 2.3% on ARM64. Freight was slower in eight of the ten pairs, by 6 s at most. The job always times Cargo first, so an effect of the order would not show. Cargo stays in production until the owner decides (`FRT-15/kache`).
+
 ### Forge as Forge builds it
 
 Forge builds twice in one target directory: `rustc_codegen_forge`, a shared library that the compiler loads, and then the static `forge` command. `RUSTFLAGS` turns `crt-static` off for both, `cargo rustc --bin forge -- -C target-feature=+crt-static` turns it on for the command alone, and features are unified over the whole workspace so that both use the same dependencies. The planner takes all of this now, and it follows the rules of the Cargo in Forge's toolchain, which differ from the older one's when a profile strips debug information by itself.
