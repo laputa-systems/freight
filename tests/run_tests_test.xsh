@@ -26,9 +26,13 @@ pure outcomes(done: Run) -> List[Str] {
 proc left_behind(project: builds.Project) -> Result[List[Str], Error] {
   var found: List[Str] = []
   for entry in process.list()? {
-    # Another user's process, or one that has just ended, does not tell.
-    let cwd = Path(f"/proc/{entry.pid}/cwd").readlink() ?? p"/"
-    found += [entry.command] when entry.status != "Z" and cwd.display().starts_with(project.base.display())
+    # The first thread can have ended before the others. Another user's process, or one that has just ended, does not tell.
+    if let Ok(threads) = fs.children(p"/proc" / f"{entry.pid}/task") {
+      let dirs = [((thread.path / "cwd").readlink() ?? p"/").display() for thread in threads]
+      if true in [dir.starts_with(project.base.display()) for dir in dirs] {
+        found += [f"{entry.status} {entry.command}"]
+      }
+    }
   }
   found
 }
@@ -225,7 +229,8 @@ test what_ends_a_run_ends_its_build { |ctx|
     test.ok(held.exists()? and failed.exists()?, "a compile and a test have started")?
     process.kill(handle.pid, signal: "TERM")?
     test.eq((wait handle?).signal_number()?, 15, "what the cancelled run died of")?
-    test.eq(left_behind(project)?, [], "processes that outlived the cancelled run")?
+    let left = left_behind(project)?
+    test.eq(left, [], f"processes that outlived the cancelled run: {left.join(", ")}")?
   }?
   env ({HOLD: "never"}) {
     test.eq(run_tests(project, [@options, "-E", "binary(passing)"])?.code, 0, "the next run completes the build")?

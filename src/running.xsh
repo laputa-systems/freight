@@ -36,10 +36,16 @@ pure nanoseconds(length: Duration) -> Int {
   length / 1ms * NANOSECONDS
 }
 
+# A process whose first thread has ended is a zombie to the system, but its other threads can go on.
+proc has_ended(pid: Int, status: Str) -> Bool {
+  return false when status != "Z"
+  if let Ok(threads) = fs.children(p"/proc" / f"{pid}/task") { [thread for thread in threads].len() <= 1 } else { true }
+}
+
 ## The processes that this one has started, or taken over, and that have not ended.
-export proc children() [process, error] -> Result[List[Int], Error] {
+export proc children() -> Result[List[Int], Error] {
   let me = process.current_pid()?
-  [entry.pid for entry in process.list()? if entry.parent_pid == me and entry.status != "Z"]
+  [entry.pid for entry in process.list()? if entry.parent_pid == me and ! has_ended(entry.pid, entry.status)]
 }
 
 # Whether a test or a build started the process, which then has their variables. It can have ended, and then nothing needs to be done.
@@ -51,9 +57,12 @@ proc from_this_run(pid: Int) -> Bool {
 ## Kill every process that this one has started and that is still there, also one that left its test's process group. `before` are those that a shell started before it became this program. They stay, and so do orphans of theirs that come back to this process instead. Requires that orphans come back to this process.
 export proc stop_all(before: List[Int]) [process, time, io, error] {
   let started = time.monotonic()?
+  # One look can miss a process whose parent ends during it.
+  var looks = 0
   while true {
     let found = [pid for pid in children()? if pid not in before and (before.is_empty() or from_this_run(pid))]
-    return when found.is_empty()
+    looks = if found.is_empty() { looks + 1 } else { 0 }
+    return when looks == 2
 
     if time.monotonic()? - started > nanoseconds(GRACE) {
       eprint f"could not end these processes: {[f"{pid}" for pid in found].join(", ")}"

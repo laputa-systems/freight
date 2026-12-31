@@ -24,10 +24,10 @@ fn flaky() {
     assert!(again, "first attempt");
 }
 
-/// Leaves two processes behind, one of them in a session of its own.
+/// Leaves three processes behind, two of them in a session of their own.
 #[test]
 fn leaves_children() {
-    for program in [&["sleep", "600.5"][..], &["setsid", "sleep", "600.75"]] {
+    for program in [&["sleep", "600.5"][..], &["setsid", "sleep", "600.75"], &["setsid", env!("CARGO_BIN_EXE_cases"), "stay"]] {
         Command::new(program[0])
             .args(&program[1..])
             .stdout(std::process::Stdio::null())
