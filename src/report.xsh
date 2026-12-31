@@ -5,7 +5,7 @@ use nextest
 ## The files that take what one run of a test prints.
 export type Output = {stdout: Path, stderr: Path}
 
-## How the last run of a test ended. `code` or `signal` is null when the test ended the other way.
+## How the last run of a test ended. `code` or `signal` is null when the test ended the other way, and both when rustdoc ran it and does not say.
 export type Ended = {
   index: Int, attempts: Int, passed: Bool, nanoseconds: Int, code: Int?, signal: Int?, timed_out: Bool, slow: Bool, output: Output,
 }
@@ -54,8 +54,10 @@ pure ending(result: Ended) -> Str {
     f"stopped at its time limit after {seconds(result.nanoseconds)}"
   } else if let signal = result.signal {
     f"ended by {signal_name(signal)}"
+  } else if let code = result.code {
+    f"exit status {code}"
   } else {
-    f"exit status {result.code ?? -1}"
+    "failed"
   }
 }
 
@@ -70,7 +72,15 @@ pure again(selection: discovery.Selection, index: Int, common: List[Str]) -> Str
   let test = selection.tests[index]
   let program = selection.programs[test.program]
   let ignored = if test.ignored { ["--run-ignored", "only"] } else { [] }
-  let words = ["freight", "test", @common, @program.selection, @ignored, "-E", f"test(={test.name})"]
+  # Rustdoc takes a name apart at spaces, so this is the item that has the example, or the file.
+  let only = if "--doc" in program.selection {
+    let parts = test.name.split(" - ")
+    let item = parts[parts.len() - 1].split(" (line ")[0]
+    [if item.starts_with("(line ") { parts[0] } else { item }]
+  } else {
+    ["-E", f"test(={test.name})"]
+  }
+  let words = ["freight", "test", @common, @program.selection, @ignored, @only]
   [if rx"^[A-Za-z0-9_./=:,+@-]+$".matches(word) { word } else { "'" + word.replace("'", with: "'\\''") + "'" } for word in words].join(" ")
 }
 

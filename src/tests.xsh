@@ -2,7 +2,7 @@
 use graph
 use launch_model as launch
 
-## A test program and what Cargo would run it with, apart from the variables that this process has. `command` ends with the program. `own_main` says that it does not use the test harness of rustc.
+## A test program and what Cargo would run it with, apart from the variables that this process has. `command` ends with the program, or for the `doc` kind with the arguments of rustdoc. `own_main` says that it does not use the test harness of rustc.
 export type Executable = {package: Str, kind: Str, target: Str, command: List[Str], cwd: Str, env: Map[Str], own_main: Bool}
 
 pure directory(search_path: Str) -> Str {
@@ -14,10 +14,31 @@ proc script_result(file: Str) -> Result[launch.ScriptResult, Error] {
   json.read(Path(file))?.require(launch.ScriptResult)
 }
 
+# What the build scripts of a package tell the compiler, which rustdoc needs for the examples.
+pure example_words(results: List[launch.ScriptResult], searched: List[Str]) -> List[Str] {
+  collect {
+    for dir in searched {
+      yield @["-L", dir]
+    }
+    for {cfgs, check_cfgs, link_arguments} in results {
+      for cfg in cfgs {
+        yield @["--cfg", cfg]
+      }
+      for cfg in check_cfgs {
+        yield @["--check-cfg", cfg]
+      }
+      for {applies, value} in link_arguments {
+        yield @["-C", f"link-arg={value}"] when applies == "all"
+      }
+    }
+  }
+}
+
 proc executable(program: graph.TestProgram, ambient: Str) -> Result[Executable, Error] {
   var env: Map[Str] = {}
-  for file in program.scripts {
-    for pair in script_result(file)?.env {
+  let own = [script_result(file)? for file in program.scripts]
+  for result in own {
+    for pair in result.env {
       env[pair.name] = pair.value
     }
   }
@@ -29,8 +50,10 @@ proc executable(program: graph.TestProgram, ambient: Str) -> Result[Executable, 
   let found = [directory(dir) for dir in [entry for entry in printed] |> sort()]
   let below = [dir for dir in found if dir == program.root or dir.starts_with(program.root + "/")]
   env["LD_LIBRARY_PATH"] = [dir for dir in [@below, @program.library_dirs, ambient] if dir != ""].join(":")
+  let words = if program.kind == "doc" { example_words(own, [entry for entry in printed] |> sort()) } else { [] }
   Executable(
-    package: program.package, kind: program.kind, target: program.target, command: program.runner.push(program.executable),
+    package: program.package, kind: program.kind, target: program.target,
+    command: [@program.runner, program.executable, @program.arguments, @words],
     cwd: program.cwd, env:, own_main: program.own_main,
   )
 }

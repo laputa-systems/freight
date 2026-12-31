@@ -323,7 +323,17 @@ Each phase works end to end on a real workspace before the next one depends on i
 
 Kache's warm suite took a median of 214 s with Freight and 231 s with nextest over five interleaved pairs. The host was busy, so only the order of the two says something. Freight used more CPU time in each pair. A warm run of one of Kache's tests took a median of 156 ms, and 149 ms with nextest.
 
-T2 keeps the tests of each program and the last time of each test in `TARGET/.freight/test-run/history.db`, a SQLite file. A program with rustc's test harness is asked again when its file, its command, its directory or its environment changed. A program with its own `main` is asked in every run, because it can read its tests from other files. The file counts as changed when its inode, size or times did: reading every program to compare digests would take longer than asking it. A run starts with the tests that failed last time, then those of changed programs, then the longest. Without a history, or with a damaged one, only the tests that failed last time come first. The rest is in nextest's order. Shards stay nextest's slices: balancing them by local times could give two machines shards that miss a test.
+T2 keeps the tests of each program and the last time of each test in `TARGET/.freight/test-run/history.db`, a SQLite file. A program with rustc's test harness is asked again when its file, its command, its directory or its environment changed. A program with its own `main` is asked in every run, because it can read its tests from other files. The file counts as changed when its inode, size or times did: reading every program to compare digests would take longer than asking it. A run starts with the tests that failed last time, the quickest first, then those of changed programs, then the longest. Without a history, or with a damaged one, only the tests that failed last time come first. The rest is in nextest's order. Shards stay nextest's slices: balancing them by local times could give two machines shards that miss a test.
+
+**T2 on 2026-12-31:** XSH's 6,404 tests ran three times with and three times without a history, in turns, with eight test threads. The programs were already built, and 58 or 59 tests fail on that host either way:
+
+| Pair | Without | With |
+| --- | --- | --- |
+| 1 | 534 s | 440 s |
+| 2 | 541 s | 461 s |
+| 3 | 542 s | 448 s |
+
+Most of that comes from starting the longest tests early. A simulation from recorded times gives Kache's suite only 1 to 3% with up to 16 threads. In runs that stop at the first failure, it came after 0.3 to 0.4 s with a history and after 0.5 to 9.3 s without, five times each. Running the longest of the failed tests first had made that 31 s, because it waits for a timeout.
 
 **T3 on 2026-12-31:** `freight test` runs the build in a process of its own and starts the tests of each program when its tasks are done. Each test holds a token of the pool that the build's tasks and compiler threads share, so all of them together stay within `--build-jobs`. Nothing accounts for memory yet (FRT-11).
 
@@ -337,7 +347,18 @@ Kache's workspace was built from nothing and tested three times with each tool, 
 
 The host was busy, so read the difference within each pair: 11 to 22% less time with Freight. Freight used 1 to 11% more CPU time in user mode. In its runs the first test started after 22 to 23 s, the last compiler ended after 150 to 159 s, and tests ran beside compilers for about 100 s.
 
-T4 starts `--affected` at whole packages and their dependents. Running several qualified tests in one process stays an opt-in experiment: a benchmark has to show a gain, and no phase depends on it.
+**T4 on 2026-12-31:** `freight test --doc` runs the examples in documentation and `freight test --affected` the tests that a change can reach. Compared with `cargo test --doc --workspace` on x86-64 Linux:
+
+| Workspace | Examples that ran |
+| --- | --- |
+| Crabc | 1, with the same outcome |
+| Kache | 6, with the same outcomes |
+| XSH | 5, with the same outcomes. One in the vendored Graviola fails under both |
+| Forge, Stuff | None under either |
+
+`fixtures/examples` has the other kinds of example. `fixtures/reach` checks `--affected` after edits to source, a manifest, the lockfile, a build script and a file outside any package. Planned for real changes, it takes 75 of Kache's 104 test programs for the last twelve merges there, and 31 to 34 of XSH's 73 for changes in `xshi`. A change to `Cargo.lock` takes all of them.
+
+Running several qualified tests in one process stays an opt-in experiment: a benchmark has to show a gain, and no phase depends on it.
 
 ### Targets
 

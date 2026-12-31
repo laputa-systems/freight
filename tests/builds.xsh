@@ -218,3 +218,18 @@ export proc same_units(pair: Pair, label: Str, extra: List[Str] = []) -> Result[
   test.eq([unit for unit in theirs if unit not in ours], [], f"{label}: units that only Cargo ran")?
   test.eq([unit for unit in ours if unit not in theirs], extra, f"{label}: units that only Freight ran")?
 }
+
+## The programs that still run in the project's copy.
+export proc left_behind(project: Project) -> Result[List[Str], Error] {
+  var found: List[Str] = []
+  for entry in process.list()? {
+    # The first thread can have ended before the others. Another user's process, or one that has just ended, does not tell.
+    if let Ok(threads) = fs.children(p"/proc" / f"{entry.pid}/task") {
+      let dirs = [((thread.path / "cwd").readlink() ?? p"/").display() for thread in threads]
+      if true in [dir.starts_with(project.base.display()) for dir in dirs] {
+        found += [f"{entry.status} {entry.command}"]
+      }
+    }
+  }
+  found
+}

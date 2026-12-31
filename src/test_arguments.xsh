@@ -5,7 +5,7 @@ use running
 use selecting
 use tables
 
-## What the caller asked for. `threads` is null when the profile decides, and `shard` is null for every test.
+## What the caller asked for. `base` is the revision that `affected` compares with. `threads` is null when the profile decides, and `shard` is null for every test.
 export type Request = {
   project: Str,
   toolchain: Str,
@@ -26,6 +26,9 @@ export type Request = {
   failure_output: nextest.FailureOutput?,
   rounds: Int,
   only_failed: Bool,
+  affected: Bool,
+  base: Str,
+  doc: Bool,
   list: Bool,
   no_run: Bool,
   form: running.Form,
@@ -34,12 +37,12 @@ export type Request = {
 const NONE = Request(
   project: "", toolchain: "", target_dir: "", wrapper: "", crates: "", jobs: null, build: [], common: [], profile: "default",
   filters: [], names: [], ignored: .Skip, shard: null, threads: null, retries: null, fail_fast: null, failure_output: null,
-  rounds: 1, only_failed: false, list: false, no_run: false, form: .Human,
+  rounds: 1, only_failed: false, affected: false, base: "origin/HEAD", doc: false, list: false, no_run: false, form: .Human,
 )
 
 const VALUED = [
   "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--cargo-profile", "--profile", "-P", "-E", "--filterset",
-  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format",
+  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format", "--base",
 ]
 # Those that add up when they are given more than once.
 const ADDED = ["-E", "--filterset"]
@@ -50,6 +53,11 @@ const SELECTING_ALONE = ["--workspace", "--lib", "--bins", "--tests"]
 
 # Those of this command that a repeated run needs as well.
 const REPEATED = ["--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--profile", "-P"]
+
+# What only programs with tests of their own can do. Rustdoc has its own way to build and choose the examples.
+const NOT_FOR_DOC = [
+  "-E", "--filterset", "--failed", "--partition", "--stress", "--retries", "--no-run", "--lib", "--bins", "--bin", "--tests", "--test",
+]
 
 const SHARD = rx"^slice:([0-9]+)/([0-9]+)$"
 
@@ -89,6 +97,7 @@ pure with_value(before: Request, option: Str, value: Str) -> Result[Request, Err
     "-j" => {...before, threads: number(option, value, 1)?}
     "--retries" => {...before, retries: number(option, value, 0)?}
     "--failure-output" => {...before, failure_output: value.require(nextest.FailureOutput)?}
+    "--base" => {...before, affected: true, base: value}
     "--stress" => {...before, rounds: number(option, value, 1)?}
     else => {...before, form: value.require(running.Form)?}
   }
@@ -103,6 +112,7 @@ export pure whole_workspace(request: Request) -> Bool {
 export pure parse(words: List[Str]) -> Result[Request, Error] {
   var request = NONE
   var given: List[Str] = []
+  var options: List[Str] = []
   var index = 0
   while index < words.len() {
     let cut = words[index].split("=", maxsplit: 1)
@@ -112,12 +122,15 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
       request = {...request, names: request.names.push(words[index - 1])}
       continue
     }
+    options += [option]
     let attached = cut.len() > 1
     if attached and option not in VALUED and option not in SELECTING and option not in COMPILING {
       return Err(tables.PlanError.Malformed(f"{words[index - 1]}: {option} takes no value"))
     }
     match option {
       "--failed" => { request = {...request, only_failed: true} }
+      "--affected" => { request = {...request, affected: true} }
+      "--doc" => { request = {...request, doc: true, build: request.build.push(option)} }
       "--list" => { request = {...request, list: true} }
       "--no-run" => { request = {...request, no_run: true} }
       "--no-fail-fast" => { request = {...request, fail_fast: false} }
@@ -154,6 +167,18 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
         }
       }
     }
+  }
+  if request.doc {
+    for option in options {
+      return Err(tables.unsupported(f"{option} with --doc")) when option in NOT_FOR_DOC
+    }
+    for name in request.names {
+      return Err(tables.unsupported(f"the name '{name}' with --doc, because rustdoc takes it apart at spaces")) when " " in name
+    }
+  }
+  # A change is looked for in every package unless some are named.
+  if request.affected and true not in [word in SELECTING or word in SELECTING_ALONE for word in request.build] {
+    request = {...request, build: request.build.push("--workspace")}
   }
   request
 }

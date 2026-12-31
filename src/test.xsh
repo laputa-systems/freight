@@ -1,8 +1,11 @@
 ##! Builds and runs a workspace's tests without Cargo and nextest.
+use affected
 use beside
 use discovery
+use doctests
 use filterset
 use history
+use kept
 use nextest
 use planner
 use replay
@@ -30,6 +33,8 @@ const USAGE = """
     NAME                              run tests whose name contains it
     -E FILTER                         run what package(), binary() and test() take
     --failed                          run what failed last time
+    --doc                             run the examples in the documentation of the libraries instead
+    --affected [--base REV]           run what the changes since REV can reach, by default since origin/HEAD
     --run-ignored only|all            run ignored tests
     --partition slice:INDEX/COUNT     run one of several shards
     --release, --cargo-profile NAME   build with another of Cargo's profiles
@@ -39,7 +44,7 @@ const USAGE = """
     --format json                     print one JSON object for each test
     --project DIR, --toolchain DIR, --target-dir DIR, --wrapper PROGRAM, --build-jobs N   build with these
 
-  Ctrl-C kills the running tests and keeps the record for --failed.
+  Ctrl-C kills the running tests. Except with --doc, it keeps the record for --failed.
 
   example: freight test -p my-crate -E 'test(parses)' --no-fail-fast
   """
@@ -56,7 +61,7 @@ proc clean_up() [process, time, io, error] {
 
 # Die by the signal itself, so that a caller sees a cancelled run and not a failed one.
 proc cancel(signal: Str) [process, time, io, error] {
-  eprint f"freight test: cancelled by SIG{signal}. Run again with --failed for what has failed so far."
+  eprint f"freight test: cancelled by SIG{signal}. Except with --doc, --failed now runs what has failed so far."
   clean_up()
   process.set_signal_action(signal, "default")?
   process.kill(process.current_pid()?, signal:)?
@@ -117,6 +122,54 @@ proc prepared(words: List[Str]) -> Result[Ready, Error] {
   Ready(request:, project:, profile:, standing: filterset.parse(profile.filter)?, asked:)
 }
 
+# Leaves out of a build what no change can reach, if the caller wants that.
+proc affected_by_changes(
+  build: workspace_build.Prepared, project: Path, request: test_arguments.Request,
+) -> Result[workspace_build.Prepared, Error] {
+  return Ok(build) unless request.affected
+
+  let {programs, base, everything} = affected.programs(project, request.base, kept.plan(build.kept))?
+  let why = if everything == null { "" } else { f", because {everything}" }
+  eprint f"affected since {base[0..12]}: {programs.len()} of {build.kept.programs.len()} test programs{why}"
+  workspace_build.narrowed(build, programs)?
+}
+
+proc list(selection: discovery.Selection, form: running.Form) -> Result[Unit, Error] {
+  for test in selection.tests {
+    let id = selection.programs[test.program].id
+    if form == .Json { print (json.encode({kind: "listed", id: id, test: test.name})?) } else { print f"{id} {test.name}" }
+  }
+}
+
+# Do what `cargo test --doc` does with a build of the libraries.
+proc test_examples(
+  build: workspace_build.Prepared, request: test_arguments.Request, profile: nextest.Profile, threads: Int, target: Path, state: Path,
+) -> Result[Bool, Error] {
+  let ambient = replay.testing_env(target)?
+  let outputs = fresh(state / "output")?
+  let started = time.monotonic()?
+  let {selection, results} = doctests.carry_out(
+    [discovery.program(program, ambient) for program in test_programs.executables(build.kept.programs)?],
+    doctests.Limits(
+      names: request.names, ignored: request.ignored, list: request.list, threads:, profile:, outputs:, form: request.form,
+      common: request.common,
+    ),
+  )?
+  if request.list {
+    list(selection, request.form)?
+    return Ok(true)
+  }
+  let totals = report.Totals(results:, skipped: selection.skipped, unstarted: 0, nanoseconds: time.monotonic()? - started)
+  if request.form == .Json { report.summarize_json(totals)? } else { report.summarize(selection, totals, profile, request.common)? }
+  Ok(false not in [result.passed for result in results])
+}
+
+proc fresh(outputs: Path) -> Result[Path, Error] {
+  outputs.remove()?
+  outputs.mkdir()?
+  outputs
+}
+
 proc refuse(why: Str) {
   eprint f"freight test: {why}\nSee freight test --help."
   exit REFUSED
@@ -142,23 +195,17 @@ proc main(...argv: List[Str]) {
   let _lock = fs.lock(replay.lock_file(target)?)?
   let jobs = request.jobs ?? cpus
   let quiet = workspace_build.Mode(plan: false, report_units: false, quiet: true)
-  let build = workspace_build.prepare(
+  let planned = workspace_build.prepare(
     workspace_build.Build(
       toolchain:, project:, target_dir: target, jobs:, wrapper: request.wrapper, crates: request.crates, tests: true,
       arguments: request.build,
     ),
     true,
   )?
-  let programs = build.kept.programs
-  if request.no_run {
-    workspace_build.complete(build, jobs, quiet)?
-    for {executable} in programs {
-      print (executable)
-    }
-    return
-  }
-
-  let known = [filterset.Subject(package: program.package, binary: program.target, test: "") for program in programs]
+  let whole_build = if request.doc { workspace_build.for_examples(planned) } else { planned }
+  let known = [
+    filterset.Subject(package: program.package, binary: program.target, test: "") for program in whole_build.kept.programs
+  ]
   if let filter = asked {
     if let nothing = filterset.unmatched(filter, known) {
       refuse(f"no test program of this build matches {nothing}")
@@ -169,12 +216,32 @@ proc main(...argv: List[Str]) {
       refuse(f"no test program of the workspace matches {nothing}, which the profile's default-filter names")
     }
   }
+  let found = affected_by_changes(whole_build, project, request)
+  if let Err(problem) = found {
+    refuse(problem.message) when problem is affected.AffectedError.NoBase
+  }
+  let build = found?
+  let programs = build.kept.programs
+  return when programs.is_empty() and request.affected
+  if request.no_run {
+    workspace_build.complete(build, jobs, quiet)?
+    for {executable} in programs {
+      print (executable)
+    }
+    return
+  }
+
   # From here on what a program leaves behind comes back to this process, and nothing stays when it ends.
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }
   let threads = request.threads ?? profile.threads ?? cpus
   let state = path.absolute(target)? / ".freight/test-run"
   state.mkdir(parents: true)?
+  if request.doc {
+    workspace_build.complete(build, jobs, quiet)?
+    exit TESTS_FAILED unless test_examples(build, request, profile, threads, target, state)?
+    return
+  }
   let remembered = history.load(state / "history.db")
   let wanted = selecting.Wanted(
     filter: if let extra = asked { filterset.all_of([standing, extra]) } else { standing }, names: request.names,
@@ -189,17 +256,11 @@ proc main(...argv: List[Str]) {
   let first = selecting.choose(if running_build == null { programs } else { [] }, wanted)?
   remember(state / "history.db", history.History(listings: first.new, times: {}))
   if request.list {
-    let {tests, programs: listed} = first.selection
-    for test in tests {
-      let id = listed[test.program].id
-      if request.form == .Json { print (json.encode({kind: "listed", id: id, test: test.name})?) } else { print f"{id} {test.name}" }
-    }
+    list(first.selection, request.form)?
     return
   }
 
-  let outputs = state / "output"
-  outputs.remove()?
-  outputs.mkdir()?
+  let outputs = fresh(state / "output")?
   let started = time.monotonic()?
   let count = first.selection.tests.len()
   let order = selecting.ordered(first, [index for index in range(count)], wanted)

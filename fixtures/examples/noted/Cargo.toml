@@ -1,0 +1,13 @@
+[package]
+name = "noted"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+extra = []
+
+[dependencies]
+macros = { path = "../macros" }
+
+[dev-dependencies]
+helper = { path = "../helper" }

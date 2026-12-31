@@ -1,0 +1,9 @@
+[workspace]
+members = ["noted", "macros", "helper", "quiet", "tool"]
+resolver = "3"
+
+[profile.dev]
+incremental = false
+
+[profile.release]
+lto = "thin"

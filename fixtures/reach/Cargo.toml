@@ -1,0 +1,6 @@
+[workspace]
+members = ["alone", "base", "reader", "starter", "tool", "user"]
+resolver = "3"
+
+[profile.dev]
+incremental = false

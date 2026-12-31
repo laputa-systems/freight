@@ -22,21 +22,6 @@ pure outcomes(done: Run) -> List[Str] {
   [f"{record.id ?? ""} {record.test ?? ""}: {record.outcome ?? ""}" for record in done.records] |> sort
 }
 
-# The project's tests and what they started. They inherit a directory below the project's.
-proc left_behind(project: builds.Project) -> Result[List[Str], Error] {
-  var found: List[Str] = []
-  for entry in process.list()? {
-    # The first thread can have ended before the others. Another user's process, or one that has just ended, does not tell.
-    if let Ok(threads) = fs.children(p"/proc" / f"{entry.pid}/task") {
-      let dirs = [((thread.path / "cwd").readlink() ?? p"/").display() for thread in threads]
-      if true in [dir.starts_with(project.base.display()) for dir in dirs] {
-        found += [f"{entry.status} {entry.command}"]
-      }
-    }
-  }
-  found
-}
-
 test every_way_to_end_is_reported_as_nextest_does { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   let done = run_tests(project, [])?
@@ -54,7 +39,7 @@ test every_way_to_end_is_reported_as_nextest_does { |ctx|
   test.eq([how["exits"].code, how["own::second"].code, how["panics"].code], [7, 3, 101], "exit statuses")?
   test.eq([how["aborts"].signal, how["kills_itself"].signal], ["SIGABRT", "SIGKILL"], "signals")?
   test.eq(how["panics"].panic, "cases/tests/failing.rs:11:5", "place of the panic")?
-  test.eq(left_behind(project)?, [], "processes that outlived the run")?
+  test.eq(builds.left_behind(project)?, [], "processes that outlived the run")?
 
   let again = run_tests(project, ["--failed"])?
   test.eq(again.records.len(), 6, "only what failed runs again")?
@@ -157,13 +142,25 @@ pure order(records: List[Told]) -> List[Str] {
 test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   let arguments = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=panics) | test(=passes) | test(=expands) | test(=flaky) | test(sees_an_orphan)"]
+  # The tests of a program that is built early start early.
+  let build = builds.test_command(project, ["--no-run"])?[1..]
+  run sh @build
   test.eq(order(run_tests(project, arguments)?.records), ["panics", "passes", "flaky", "sees_an_orphan_end"], "nextest's order without a history")?
   test.eq(order(run_tests(project, arguments)?.records)[0..2], ["panics", "sees_an_orphan_end"], "a failure, then the longest")?
   builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "fn passes() {}", new: "fn passes() { assert!(true) }"))?
-  # Otherwise the build's own order counts too.
-  let build = builds.test_command(project, ["--no-run"])?[1..]
   run sh @build
+  let unmatched = [@build, "-E", "binary(nope)"]
+  test.eq((run.capture --text sh @unmatched).status.shell_code()?, 2, "a filter that matches nothing, also with --no-run")?
   test.eq(order(run_tests(project, arguments)?.records)[0..3], ["panics", "passes", "sees_an_orphan_end"], "a changed program before what takes long")?
+
+  let failing = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=aborts) | test(=exits) | test(=panics)"]
+  let _ = run_tests(project, failing)?
+  with db = sqlite.open(builds.target(project, "freight") / ".freight/test-run/history.db")? {
+    for index, name in ["panics", "exits", "aborts"] {
+      let _ = db.execute(f"UPDATE time SET nanoseconds = {index + 1} WHERE test LIKE '%{name}'")?
+    }
+  }?
+  test.eq(order(run_tests(project, failing)?.records), ["panics", "exits", "aborts"], "the quickest failure first")?
 }
 
 # Holds the compile of the test program `passing` until a test of another program has failed, or for longer than any test here lasts.
@@ -205,7 +202,7 @@ test tests_run_while_other_programs_are_built { |ctx|
       "cases::passing flaky: passed", "cases::passing leaves_children: passed", "cases::passing runs_in_its_package: passed",
       "cases::passing sees_an_orphan_end: passed",
     ], "every test runs once")?
-    test.eq(left_behind(project)?, [], "processes that outlived the run")?
+    test.eq(builds.left_behind(project)?, [], "processes that outlived the run")?
     test.eq(run_tests(project, [@options, "nothing_has_this_name"])?.code, 4, "no tests")?
   }?
 }
@@ -216,7 +213,7 @@ test what_ends_a_run_ends_its_build { |ctx|
     let done = run_tests(project, [@options, "--fail-fast", "-E", "binary(custom) | binary(passing)"])?
     test.eq(done.code, 100, done.stderr)?
     test.ok("cases::custom own::second: failed" in outcomes(done), done.stdout)?
-    test.eq(left_behind(project)?, [], "processes that outlived the failure")?
+    test.eq(builds.left_behind(project)?, [], "processes that outlived the failure")?
 
     held.remove()?
     failed.remove()?
@@ -229,7 +226,7 @@ test what_ends_a_run_ends_its_build { |ctx|
     test.ok(held.exists()? and failed.exists()?, "a compile and a test have started")?
     process.kill(handle.pid, signal: "TERM")?
     test.eq((wait handle?).signal_number()?, 15, "what the cancelled run died of")?
-    let left = left_behind(project)?
+    let left = builds.left_behind(project)?
     test.eq(left, [], f"processes that outlived the cancelled run: {left.join(", ")}")?
   }?
   env ({HOLD: "never"}) {
@@ -245,7 +242,7 @@ test no_test_starts_after_the_build_has_failed { |ctx|
     test.eq(done.code, 3, done.stderr)?
     test.ok("mismatched types" in done.stderr and "the build failed" in done.stderr, done.stderr)?
     test.eq([record.id ?? "" for record in done.records if record.id != "cases::custom"], [], "tests of a program that was not built")?
-    test.eq(left_behind(project)?, [], "processes that outlived the run")?
+    test.eq(builds.left_behind(project)?, [], "processes that outlived the run")?
   }?
 }
 
@@ -255,12 +252,12 @@ test a_run_and_a_build_of_one_directory_take_turns { |ctx|
   let command = builds.test_command(project, ["-E", "test(outlasts)"])?
   let handle = spawn process.command_argv(command[0], command, stdin: p"/dev/null", stderr: project.base / "first")?
   for _ in range(100) {
-    break when ! left_behind(project)?.is_empty()
+    break when ! builds.left_behind(project)?.is_empty()
     time.sleep(50ms)
   }
-  test.ok(! left_behind(project)?.is_empty(), "the test runs")?
+  test.ok(! builds.left_behind(project)?.is_empty(), "the test runs")?
   test.eq(run_tests(project, ["--list"])?.code, 0, "the second one's exit status")?
-  test.eq(left_behind(project)?, [], "the first one's processes after the second one's build")?
+  test.eq(builds.left_behind(project)?, [], "the first one's processes after the second one's build")?
   test.eq(wait handle?.shell_code()?, 100, "the first one's exit status")?
   let same = project.base / "same"
   let target = builds.target(project, "freight")
@@ -307,14 +304,14 @@ test a_cancelled_run_leaves_nothing { |ctx|
     let handle = spawn process.command_argv(command[0], command, stdin: p"/dev/null", stderr: project.base / "cancelled")?
     var started = false
     for _ in range(100) {
-      started = left_behind(project)?.len() >= 2 and failed.exists()?
+      started = builds.left_behind(project)?.len() >= 2 and failed.exists()?
       break when started
       time.sleep(50ms)
     }
     test.ok(started, "the tests run")?
     process.kill(handle.pid, signal:)?
     test.eq((wait handle?).signal_number()?, number, f"{signal}: what it died of")?
-    test.eq(left_behind(project)?, [], f"{signal}: processes that outlived the run")?
+    test.eq(builds.left_behind(project)?, [], f"{signal}: processes that outlived the run")?
     let again = run_tests(project, ["--failed", "--list"])?
     test.eq([record.test ?? "" for record in again.records], ["panics"], f"{signal}: what failed before")?
   }

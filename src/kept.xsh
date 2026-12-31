@@ -27,6 +27,8 @@ export type Kept = {
   early: Map[List[Str]],
   primary: List[Str],
   programs: List[graph.TestProgram],
+  doctests: List[graph.TestProgram],
+  binaries: List[graph.Binary],
 }
 
 ## The form of a task that can be kept.
@@ -60,7 +62,26 @@ pure restored(task: SavedTask) -> make.MakeTask {
 
 ## The plan that was kept.
 export pure plan(kept: Kept) -> graph.Plan {
-  graph.Plan(tasks: [restored(task) for task in kept.tasks], early: kept.early, primary: kept.primary, programs: kept.programs)
+  graph.Plan(
+    tasks: [restored(task) for task in kept.tasks], early: kept.early, primary: kept.primary, programs: kept.programs,
+    doctests: kept.doctests, binaries: kept.binaries,
+  )
+}
+
+## Only what `programs` need.
+export pure narrowed(kept: Kept, programs: List[graph.TestProgram]) -> Result[Kept, Error] {
+  let tasks = {[task.name]: task for task in kept.tasks}
+  var wanted: Set[Str] = set.from([])
+  var open = [name for program in programs for name in program.needs]
+  while ! open.is_empty() {
+    let fresh = set.from([name for name in open if name not in wanted])
+    wanted = set.from([@[name for name in wanted], @[name for name in fresh]])
+    open = [dep for name in fresh for dep in tasks.get(name)?.deps]
+  }
+  {
+    ...kept, tasks: [task for task in kept.tasks if task.name in wanted],
+    early: {[name]: deps for {key: name, value: deps} in kept.early if name in wanted}, programs: programs,
+  }
 }
 
 proc read(store: Path, key: Str) -> Result[Kept?, Error] {

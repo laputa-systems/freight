@@ -59,12 +59,18 @@ export pure joined(before: discovery.Found, more: discovery.Found) -> discovery.
 # Longer than any test, in nanoseconds.
 const FOREVER = 1000000000000000
 
-## The places of tests in the order to run them, the soonest news first: tests that failed last time, then those of programs that changed, then the longest, so that none of these is left over at the end. A test without a time can be long.
+## The places of tests in the order to run them, the soonest news first: tests that failed last time, the quickest of them first, then those of programs that changed, then the longest, so that none of these is left over at the end. A test without a time can be long.
 export pure ordered(found: discovery.Found, places: List[Int], wanted: Wanted) -> List[Int] {
   let {selection, new: changed} = found
   places |> sort-by { |index|
     let name = report.name(selection, index)
-    let rank = if name in wanted.failed { 0 } else if selection.programs[selection.tests[index].program].id in changed { 1 } else { 2 }
-    rank * 2 * FOREVER - (wanted.remembered.times.get(name) ?? FOREVER)
+    let time = wanted.remembered.times.get(name) ?? FOREVER
+    if name in wanted.failed {
+      time
+    } else if selection.programs[selection.tests[index].program].id in changed {
+      3 * FOREVER - time
+    } else {
+      5 * FOREVER - time
+    }
   }
 }
