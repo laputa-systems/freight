@@ -41,6 +41,8 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 
 The features, `--target` and `--offline` are the build's. The exit status is 0 when every test passed, 100 when one failed, 4 when there was none to run, 2 when an argument, a filter or a setting is refused, and 3 when the build or the run itself failed.
 
+Tests start while other programs are still being compiled. A unit test waits for its own program, and an integration test also for every binary of the build. Tests and compilers share `--build-jobs` slots until the build ends; from then on `--test-threads` alone limits the tests. The summary's time then includes the build. A test failure that ends the run also stops the build. With `--list`, `--partition` or `--stress` the whole build comes first.
+
 A run starts with the tests that failed last time, then those of programs that changed since, then those that took longest. To run in nextest's order, delete `TARGET/.freight/test-run`.
 
 A failure names the exit status or signal, quotes the end of the output, and gives a command that runs just that test again. The full output stays in `TARGET/.freight/test-run/output` until the next run.

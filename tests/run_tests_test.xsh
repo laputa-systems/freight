@@ -156,7 +156,92 @@ test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
   test.eq(order(run_tests(project, arguments)?.records), ["panics", "passes", "flaky", "sees_an_orphan_end"], "nextest's order without a history")?
   test.eq(order(run_tests(project, arguments)?.records)[0..2], ["panics", "sees_an_orphan_end"], "a failure, then the longest")?
   builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "fn passes() {}", new: "fn passes() { assert!(true) }"))?
+  # Otherwise the build's own order counts too.
+  let build = builds.test_command(project, ["--no-run"])?[1..]
+  run sh @build
   test.eq(order(run_tests(project, arguments)?.records)[0..3], ["panics", "passes", "sees_an_orphan_end"], "a changed program before what takes long")?
+}
+
+# Holds the compile of the test program `passing` until a test of another program has failed, or for longer than any test here lasts.
+const HOLDING_WRAPPER = r"""#!/bin/sh
+set -eu
+case " $* " in *" --crate-name passing "*) ;; *) exec "$@" ;; esac
+case "$HOLD" in
+  forever) echo held > "$HELD"; exec sleep 100 ;;
+  until-failure)
+    tries=0
+    until grep -q own::second "$FAILED" 2>/dev/null; do
+      tries=$((tries + 1))
+      test "$tries" -lt 600 || { echo "no test ran during the build" >&2; exit 1; }
+      sleep 0.1
+    done ;;
+esac
+exec "$@"
+"""
+
+type Holding = {project: builds.Project, options: List[Str], failed: Path, held: Path}
+
+proc holding(ctx: TestContext) -> Result[Holding, Error] {
+  let project = builds.fixture(ctx, "outcomes")?
+  let wrapper = project.base / "wrapper.sh"
+  wrapper.write(HOLDING_WRAPPER, mode: 0o755)?
+  Holding(
+    project:, options: ["--wrapper", wrapper.display()], failed: builds.target(project, "freight") / ".freight/test-run/failed",
+    held: project.base / "held",
+  )
+}
+
+test tests_run_while_other_programs_are_built { |ctx|
+  let {project, options, failed} = holding(ctx)?
+  env ({HOLD: "until-failure", FAILED: failed.display()}) {
+    let done = run_tests(project, [@options, "--no-fail-fast", "-E", "binary(custom) | binary(passing)"])?
+    test.eq(done.code, 100, done.stderr)?
+    test.eq(outcomes(done), [
+      "cases::custom own::first: passed", "cases::custom own::second: failed", "cases::passing finds_its_program: passed",
+      "cases::passing flaky: passed", "cases::passing leaves_children: passed", "cases::passing runs_in_its_package: passed",
+      "cases::passing sees_an_orphan_end: passed",
+    ], "every test runs once")?
+    test.eq(left_behind(project)?, [], "processes that outlived the run")?
+    test.eq(run_tests(project, [@options, "nothing_has_this_name"])?.code, 4, "no tests")?
+  }?
+}
+
+test what_ends_a_run_ends_its_build { |ctx|
+  let {project, options, failed, held} = holding(ctx)?
+  env ({HOLD: "forever", HELD: held.display()}) {
+    let done = run_tests(project, [@options, "--fail-fast", "-E", "binary(custom) | binary(passing)"])?
+    test.eq(done.code, 100, done.stderr)?
+    test.ok("cases::custom own::second: failed" in outcomes(done), done.stdout)?
+    test.eq(left_behind(project)?, [], "processes that outlived the failure")?
+
+    held.remove()?
+    failed.remove()?
+    let command = builds.test_command(project, [@options, "--no-fail-fast"])?
+    let handle = spawn process.command_argv(command[0], command, stdin: p"/dev/null", stderr: project.base / "cancelled")?
+    for _ in range(600) {
+      break when held.exists()? and failed.exists()?
+      time.sleep(50ms)
+    }
+    test.ok(held.exists()? and failed.exists()?, "a compile and a test have started")?
+    process.kill(handle.pid, signal: "TERM")?
+    test.eq((wait handle?).signal_number()?, 15, "what the cancelled run died of")?
+    test.eq(left_behind(project)?, [], "processes that outlived the cancelled run")?
+  }?
+  env ({HOLD: "never"}) {
+    test.eq(run_tests(project, [@options, "-E", "binary(passing)"])?.code, 0, "the next run completes the build")?
+  }?
+}
+
+test no_test_starts_after_the_build_has_failed { |ctx|
+  let {project, options} = holding(ctx)?
+  env ({HOLD: "never"}) {
+    builds.apply(project, builds.Edit(name: "a type error", file: "cases/tests/failing.rs", old: "exit(7)", new: "exit(\"7\")"))?
+    let done = run_tests(project, [@options, "--no-fail-fast", "-E", "binary(failing) | binary(custom)"])?
+    test.eq(done.code, 3, done.stderr)?
+    test.ok("mismatched types" in done.stderr and "the build failed" in done.stderr, done.stderr)?
+    test.eq([record.id ?? "" for record in done.records if record.id != "cases::custom"], [], "tests of a program that was not built")?
+    test.eq(left_behind(project)?, [], "processes that outlived the run")?
+  }?
 }
 
 test a_run_and_a_build_of_one_directory_take_turns { |ctx|

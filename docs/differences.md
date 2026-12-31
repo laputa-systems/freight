@@ -50,6 +50,8 @@ Nothing else differs. Shown with Crabc for x86-64 musl, release, 26 units:
 `freight test` finds the tests that cargo-nextest 0.9.146 finds, under the same names, and starts each the same way. These things differ:
 
 - A passing test prints no line. The summary has another layout.
+- It starts tests while other programs are still being compiled, so a failure can end the run before everything is built. When a compile fails, tests of finished programs may have run already, and the exit status is 3.
+- A unit test does not wait for the binaries of its package. One that looks for them in the target directory without a dependency can miss them in a first build.
 - It starts tests in an order that depends on earlier runs, not in the order of their names. `--list` and the shards keep nextest's order.
 - It kills what a test leaves behind. Nextest reports such a test as leaky only when it holds the output open, and lets the processes run.
 - `--partition` takes `slice:` only, and `-E` takes `package()`, `binary()`, `test()`, `all()` and `none()` with `=`, `~` and `/regex/`. Another filter, a glob, or an unknown setting in the profile in use or in `default` is an error that names it. A filter whose `package()` or `binary()` matches nothing is an error too. Freight looks only at the programs that the arguments build, so `-p a -E 'package(b)'` is one; for the profile's `default-filter` it looks only with `--workspace`.

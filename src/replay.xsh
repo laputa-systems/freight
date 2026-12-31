@@ -35,6 +35,11 @@ export proc lock_file(target: Path) -> Result[Path, Error] {
   state / "lock"
 }
 
+## The file whose lock `building.xsh` holds while it builds in `target`.
+export pure building_lock(target: Path) -> Path {
+  target / ".freight/building.lock"
+}
+
 ## The variables of this process and the one that says to a test which target directory it runs from.
 export proc testing_env(target: Path) -> Result[Map[Bytes], Error] {
   var ambient = ambient_env()?
@@ -113,6 +118,25 @@ proc forget_changed_env(tasks: List[make.MakeTask], dir: Path) [fs, env, error] 
   }
 }
 
+## Where a target directory has the pool of tokens that a build shares with its compilers. Their variables contain it.
+export const POOL = ".freight/jobserver"
+
+## The pool of a build of `target`.
+export pure pool(target: Path) -> Path {
+  target / POOL
+}
+
+## Whether `carry_out` would run anything.
+export proc out_of_date(plan: graph.Plan, settings: graph.Settings) -> Result[Bool, Error] {
+  forget_changed_env(plan.tasks, graph.env_dir(settings))?
+  make.out_of_date(plan.tasks)?
+}
+
+## Run what is out of date while another process, which has made the pool, uses finished tasks. It finds their names in `finished`.
+export proc carry_out_beside(plan: graph.Plan, target: Path, jobs: Int, finished: Path) -> Result[Unit, Error] {
+  execute(plan, jobs, pool(target), "", finished:)?
+}
+
 ## Run what is out of date in `target` with at most `jobs` tasks and compiler threads at once. With `only_plan` nothing runs.
 export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, jobs: Int, only_plan: Bool, report_units = false, quiet = false) -> Result[Unit, Error] {
   let tasks = plan.tasks
@@ -121,11 +145,11 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
     print f"{make.plan_tasks(tasks)?.len()} tasks"
     return Ok()
   }
-  let pool = target / ".freight/jobserver"
-  jobserver.create(pool, jobs)?
+  let tokens = pool(target)
+  jobserver.create(tokens, jobs)?
   if report_units {
     tempdir events {
-      execute(plan, jobs, pool, events.display())?
+      execute(plan, jobs, tokens, events.display())?
       var observed: Map[launch.TaskKind] = {}
       for entry in fs.children(events)? {
         observed[entry.name] = json.read(entry.path)?.require(launch.TaskKind)?
@@ -137,17 +161,17 @@ export proc carry_out(plan: graph.Plan, settings: graph.Settings, target: Path, 
       print (json.encode({version: 1, compiled, scripts, reused})?)
     }
   } else {
-    execute(plan, jobs, pool, "")?
+    execute(plan, jobs, tokens, "")?
   }
   print f"{tasks.len()} units are complete" when ! quiet
 }
 
-proc execute(plan: graph.Plan, jobs: Int, pool: Path, events: Str) -> Result[Unit, Error] {
+proc execute(plan: graph.Plan, jobs: Int, tokens: Path, events: Str, finished: Path? = null) -> Result[Unit, Error] {
   let {tasks, early, primary} = plan
   env ({
-    FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: pool.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? "",
+    FREIGHT_JOBS: f"{jobs}", FREIGHT_JOBSERVER: tokens.display(), FREIGHT_LIBRARY_PATH: e"LD_LIBRARY_PATH" ?? "",
     FREIGHT_PRIMARY: primary.join(","), FREIGHT_UNIT_EVENTS: events,
   }) {
-    make.run_tasks(tasks, jobs, pool: pool, early:)?
+    make.run_tasks(tasks, jobs, pool: tokens, early:, finished:)?
   }
 }
