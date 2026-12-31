@@ -106,6 +106,43 @@ test a_run_takes_what_its_arguments_select { |ctx|
   }
 }
 
+# Whether a run asks the program with its own main for its tests.
+proc asks(project: builds.Project, asked: Path, arguments: List[Str]) -> Result[Bool, Error] {
+  asked.remove()?
+  let done = run_tests(project, ["--list", "-E", "binary(custom)", @arguments])?
+  test.eq(done.records.len(), 2, done.stderr)?
+  asked.exists()?
+}
+
+test a_program_is_asked_for_its_tests_again_when_it_or_its_environment_changed { |ctx|
+  let project = builds.fixture(ctx, "outcomes")?
+  let asked = project.base / "asked"
+  let history = builds.target(project, "freight") / ".freight/test-run/history.db"
+  env ({ASKED: asked.display()}) {
+    test.ok(asks(project, asked, [])?, "the first time")?
+    test.ok(! asks(project, asked, [])?, "nothing changed")?
+    env ({ANOTHER: "variable"}) { test.ok(asks(project, asked, [])?, "another environment")? }?
+    builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/custom.rs", old: "exit(3)", new: "exit(4)"))?
+    test.ok(asks(project, asked, [])?, "another program")?
+    history.write("not a database, but long enough to be taken for a damaged one")?
+    test.ok(asks(project, asked, [])?, "a damaged history")?
+    test.ok(! asks(project, asked, [])?, "the history that replaces it")?
+  }?
+}
+
+pure order(records: List[Told]) -> List[Str] {
+  [record.test ?? "" for record in records]
+}
+
+test a_run_starts_with_what_failed_and_with_what_takes_long { |ctx|
+  let project = builds.fixture(ctx, "outcomes")?
+  let arguments = ["--test-threads", "1", "--no-fail-fast", "-E", "test(=panics) | test(=passes) | test(=expands) | test(=flaky) | test(sees_an_orphan)"]
+  test.eq(order(run_tests(project, arguments)?.records), ["panics", "passes", "flaky", "sees_an_orphan_end"], "nextest's order without a history")?
+  test.eq(order(run_tests(project, arguments)?.records)[0..2], ["panics", "sees_an_orphan_end"], "a failure, then the longest")?
+  builds.apply(project, builds.Edit(name: "a new exit status", file: "cases/tests/failing.rs", old: "fn passes() {}", new: "fn passes() { assert!(true) }"))?
+  test.eq(order(run_tests(project, arguments)?.records)[0..3], ["panics", "passes", "sees_an_orphan_end"], "a changed program before what takes long")?
+}
+
 test a_run_and_a_build_of_one_directory_take_turns { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   test.eq(run_tests(project, ["--list"])?.code, 0, "the build works")?

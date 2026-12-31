@@ -1,6 +1,7 @@
 ##! Builds and runs a workspace's tests without Cargo and nextest.
 use discovery
 use filterset
+use history
 use nextest
 use planner
 use replay
@@ -97,6 +98,21 @@ pure narrowed(found: discovery.Selection, request: test_arguments.Request, befor
   {...found, tests: tests, skipped: found.skipped + found.tests.len() - tests.len()}
 }
 
+# Longer than any test, in nanoseconds.
+const FOREVER = 1000000000000000
+
+# The soonest news first: tests that failed last time, then those of programs that changed, then the longest, so that none of these is left over at the end. A test without a time can be long.
+pure sorted_by_history(
+  selection: discovery.Selection, before: List[Str], changed: Map[history.Listing], times: Map[Int],
+) -> discovery.Selection {
+  let ranked = range(selection.tests.len()) |> sort-by { |index|
+    let name = report.name(selection, index)
+    let rank = if name in before { 0 } else if selection.programs[selection.tests[index].program].id in changed { 1 } else { 2 }
+    rank * 2 * FOREVER - (times.get(name) ?? FOREVER)
+  }
+  {...selection, tests: [selection.tests[index] for index in ranked]}
+}
+
 type Ready = {request: test_arguments.Request, project: Path, profile: nextest.Profile, standing: filterset.Filter, asked: filterset.Filter?}
 
 # What the arguments and the settings come to. An error here is the caller's.
@@ -175,10 +191,13 @@ proc main(...argv: List[Str]) {
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }
   let filter = if let extra = asked { filterset.all_of([standing, extra]) } else { standing }
+  let remembered = history.load(state / "history.db")?
   let found = discovery.select(
     [discovery.program(program, ambient) for program in programs], filter, request.names, request.ignored, threads,
+    remembered.listings,
   )?
-  let once = narrowed(found, request, before)
+  history.store(state / "history.db", history.History(listings: found.asked, times: {}))?
+  let once = narrowed(found.selection, request, before)
   if request.list {
     for index in range(once.tests.len()) {
       let test = once.tests[index]
@@ -191,7 +210,8 @@ proc main(...argv: List[Str]) {
     eprint "no tests to run"
     exit NO_TESTS
   }
-  let selection = {...once, tests: [test for _ in range(request.rounds) for test in once.tests]}
+  let round = sorted_by_history(once, before, found.asked, remembered.times)
+  let selection = {...round, tests: [test for _ in range(request.rounds) for test in round.tests]}
 
   let outputs = state / "output"
   outputs.remove()?
@@ -201,6 +221,10 @@ proc main(...argv: List[Str]) {
     selection, running.Limits(profile:, threads:, outputs:, failed: state / "failed", form: request.form, common: request.common),
   )?
   let nanoseconds = time.monotonic()? - started
+  history.store(
+    state / "history.db",
+    history.History(listings: {}, times: {[report.name(selection, result.index)]: result.nanoseconds for result in results}),
+  )?
 
   let totals = report.Totals(
     results:, skipped: selection.skipped, unstarted: selection.tests.len() - results.len(), nanoseconds:,
