@@ -1,6 +1,7 @@
 ##! The parts of a capture document that do not depend on who worked out its units: package details, settings from Cargo's configuration and the compiler's answers.
 use capture_model as model
 use capture_source
+use platforms
 
 ## Input that Freight does not replay.
 export error CaptureError = Unsupported | Malformed
@@ -183,33 +184,42 @@ pure flag_words(value: Any) -> Result[List[Str], Error] {
   }
 }
 
-type TargetSettings = {linkers: Map[Str], runners: Map[List[Str]], rustflags: Map[List[Str]]}
+type TargetSettings = {linker: Str, runner: List[Str], rustflags: List[Str]}
 
-pure target_settings(config: Map[Any]) -> Result[TargetSettings, Error] {
-  var linkers: Map[Str] = {}
-  var runners: Map[List[Str]] = {}
-  var rustflags: Map[List[Str]] = {}
-  for entry in (config.get("target") ?? {}).require(Map[Any])? {
-    let table = entry.value.require(Map[Any])?
+# The value that `tables`, the table of the target itself first and then those of its conditions, have for `name`. Only the conditions can contradict each other.
+pure chosen(tables: List[Map[Any]], name: Str, triple: Str) -> Result[Any, Error] {
+  return tables[0].get(name) when name in tables[0]
+  let given = [table.get(name)? for table in tables if name in table]
+  if given.len() > 1 {
+    return Err(CaptureError.Unsupported(f"{given.len()} conditions in Cargo's configuration that give {triple} a {name}"))
+  }
+  if given.is_empty() { "" } else { given[0] }
+}
+
+# What the configuration says for the target `triple`, whose compiler reports `cfgs`.
+pure target_settings(config: Map[Any], triple: Str, cfgs: List[Str]) -> Result[TargetSettings, Error] {
+  let sections = (config.get("target") ?? {}).require(Map[Any])?
+  var own: Map[Any] = {}
+  var conditional: List[Map[Any]] = []
+  for key in sections.keys() |> sort() {
+    let table = sections.get(key)?.require(Map[Any])?
     for name in table.keys() {
       if name not in TARGET_CONFIG_FIELDS {
-        return Err(CaptureError.Unsupported(f"configuration target.{entry.key}.{name}"))
+        return Err(CaptureError.Unsupported(f"configuration target.{key}.{name}"))
       }
     }
-    if entry.key.starts_with("cfg(") and ("linker" in table or "rustflags" in table) {
-      return Err(CaptureError.Unsupported(f"configuration target.'{entry.key}'"))
-    }
-    if "linker" in table {
-      linkers[entry.key] = table.get("linker")?.require(Str)?
-    }
-    if "runner" in table {
-      runners[entry.key] = flag_words(table.get("runner")?)?
-    }
-    if "rustflags" in table {
-      rustflags[entry.key] = flag_words(table.get("rustflags")?)?
+    if key == triple {
+      own = table
+    } else if platforms.applies(key, triple, cfgs)? {
+      conditional += [table]
     }
   }
-  {linkers, runners, rustflags}
+  let tables = [own, @conditional]
+  let flags = [word for table in tables for word in flag_words(table.get("rustflags") ?? [])?]
+  TargetSettings(
+    linker: chosen(tables, "linker", triple)?.require(Str)?, runner: flag_words(chosen(tables, "runner", triple)?)?,
+    rustflags: if flags.is_empty() { flag_words((config.get("build") ?? {}).require(Map[Any])?.get("rustflags") ?? [])? } else { flags },
+  )
 }
 
 proc config_env(config: Map[Any]) [error] -> Result[Map[model.ConfigEnv], Error] {
@@ -240,11 +250,21 @@ export proc environment_rustflags() -> Result[List[Str]?, Error] {
   null
 }
 
-pure rustflags_for(triple: Str, settings: TargetSettings, config: Map[Any]) -> Result[List[Str], Error] {
-  if triple in settings.rustflags {
-    return settings.rustflags.get(triple)
+# What the compiler says of `triple` when it gets `flags`.
+proc cfgs_of(rustc: Path, triple: Str, flags: List[Str]) -> Result[List[Str], Error] {
+  let crate_types = [word for name in QUERIED_CRATE_TYPES for word in ["--crate-type", name]]
+  let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg < /dev/null
+  [line for line in printed.lines() if line != "proc_macro"]
+}
+
+# The flags for `triple`. Those of the configuration can depend on a condition that they change themselves.
+proc flags_of(rustc: Path, triple: Str, config: Map[Any]) -> Result[List[Str], Error] {
+  let first = target_settings(config, triple, cfgs_of(rustc, triple, [])?)?.rustflags
+  let second = target_settings(config, triple, cfgs_of(rustc, triple, first)?)?.rustflags
+  if first != second {
+    return Err(CaptureError.Unsupported(f"compiler flags for {triple} that change which of them apply"))
   }
-  flag_words((config.get("build") ?? {}).require(Map[Any])?.get("rustflags") ?? [])
+  first
 }
 
 ## Ask the toolchain's compiler what a build for `requested` needs to know; an empty `requested` is a build without `--target`. `given` holds the flags of this one build, which replace those of the configuration.
@@ -258,25 +278,28 @@ export proc compiler(
   }
   let hosts = [line.replace("host: ", with: "") for line in version.lines() if line.starts_with("host: ")]
   let host = hosts[0]
-  let settings = target_settings(config)?
   let target = if requested == "" { host } else { requested }
-  let target_rustflags = given ?? rustflags_for(target, settings, config)?
+  let target_rustflags = given ?? flags_of(rustc, target, config)?
   var split_debuginfo: Map[List[Str]] = {}
   var cfgs: Map[List[Str]] = {}
   var libdirs: Map[Str] = {}
   var rejected: Map[Str] = {}
+  var linkers: Map[Str] = {}
+  var runners: Map[List[Str]] = {}
   for triple in set.from([host, target]) {
     split_debuginfo[triple] = (run.text $rustc --target $triple -Z unstable-options --print split-debuginfo).lines()
     libdirs[triple] = (run.text $rustc --target $triple --print target-libdir).trim()
     let flags = if triple == target { target_rustflags } else { [] }
     let crate_types = [word for name in QUERIED_CRATE_TYPES for word in ["--crate-type", name]]
-    let printed = run.text $rustc - --crate-name ___ --target $triple @flags @crate_types --print cfg < /dev/null
-    cfgs[triple] = [line for line in printed.lines() if line != "proc_macro"]
+    cfgs[triple] = cfgs_of(rustc, triple, flags)?
+    let {linker, runner, ..} = target_settings(config, triple, cfgs.get(triple)?)?
+    linkers[triple] = linker when linker != ""
+    runners[triple] = runner when ! runner.is_empty()
     let probe = run.capture --text $rustc - --crate-name ___ --target $triple @flags @crate_types --print file-names < /dev/null
     rejected[triple] = probe.stderr
   }
   Compiler(
-    toolchain: toolchain.display(), version:, host:, requested_target: requested, target:, linkers: settings.linkers, runners: settings.runners,
+    toolchain: toolchain.display(), version:, host:, requested_target: requested, target:, linkers:, runners:,
     target_rustflags:, config_env: config_env(config)?, split_debuginfo:, cfgs:, libdirs:, rejected:,
   )
 }

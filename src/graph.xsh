@@ -509,11 +509,6 @@ pure program_paths(settings: Settings, package: model.Package, unit: model.Build
 }
 
 pure runner_for(capture: model.Capture, triple: Str) -> Result[List[Str], Error] {
-  for target in capture.runners.keys() {
-    if target.starts_with("cfg(") {
-      return Err(GraphError.Unsupported(f"configuration target.'{target}'.runner"))
-    }
-  }
   let none: List[Str] = []
   let words = capture.runners.get(triple) ?? none
   if ! words.is_empty() and "/" in words[0] and ! words[0].starts_with("/") {

@@ -31,7 +31,8 @@ test what_tests_can_ask_for_and_freight_cannot_do_is_an_error { |ctx|
   let config = ".cargo/config.toml"
   let none = {name: "nothing", file: config, old: "[env]", new: "[env]"}
   let refusals: List[Refusal] = [
-    {edit: {name: "runner by configuration", file: config, old: "[env]", new: "[target.'cfg(unix)']\nrunner = \"/bin/env\"\n\n[env]"}, arguments: [], message: "target.'cfg(unix)'.runner"},
+    {edit: {name: "two runners", file: config, old: "[env]", new: "[target.'cfg(unix)']\nrunner = \"/bin/env\"\n\n[target.'cfg(not(windows))']\nrunner = \"/bin/env\"\n\n[env]"}, arguments: [], message: "2 conditions in Cargo's configuration that give"},
+    {edit: {name: "flags that decide about flags", file: config, old: "[env]", new: "[target.'cfg(not(crt))']\nrustflags = [\"--cfg\", \"crt\"]\n\n[env]"}, arguments: [], message: "that change which of them apply"},
     {edit: {name: "relative runner", file: config, old: "[env]", new: "[target.HOST]\nrunner = \"tools/run\"\n\n[env]"}, arguments: [], message: "the runner tools/run"},
     {edit: {name: "crate type of a test", file: "app/Cargo.toml", old: "harness = false", new: "harness = false\ncrate-type = [\"lib\"]"}, arguments: [], message: "the test own-loop of"},
     {edit: {name: "benchmark as a test", file: "app/Cargo.toml", old: "[dependencies]", new: "[[bench]]\nname = \"speed\"\ntest = true\n\n[dependencies]"}, arguments: [], message: "'test' in a benchmark"},
@@ -73,10 +74,32 @@ test plans_for_tests_follow_edits { |ctx|
   }
 }
 
+# Those of the target come first, then those of the conditions that hold, by the text of their keys.
+const FLAGS = """
+  [build]
+  rustflags = ["--cfg", "not_used"]
+
+  [target.'cfg(unix)']
+  rustflags = ["--cfg", "second"]
+
+  [target.'cfg(not(windows))']
+  rustflags = "--cfg first"
+
+  [target.'cfg(windows)']
+  rustflags = ["--cfg", "not_used"]
+
+  [target.HOST]
+  rustflags = ["--cfg", "of_the_target"]
+  """
+
 test tests_are_built_as_cargo_builds_them { |ctx|
   # Each build starts empty: a recording names a unit only when the build ran it.
   for {profile, targeted} in [{profile: "release", targeted: false}, {profile: "release", targeted: true}, {profile: "checked", targeted: false}] {
     let project = builds.fixture(ctx, "testing")?
+    builds.apply(project, {
+      name: "flags by condition", file: ".cargo/config.toml", old: "[env]",
+      new: FLAGS.replace("HOST", with: project.host) + "\n[env]",
+    })? when profile == "checked"
     let arguments = if targeted { ["--features", "app/extra", "--target", project.host] } else { [] }
     let label = f"tests {profile} {arguments.join(" ")}"
     let theirs = builds.cargo(project, arguments, testing: true, profile:)?
@@ -102,7 +125,7 @@ test tests_run_with_what_cargo_gives_them { |ctx|
   ours.mkdir()?
   let config = project.root / ".cargo/config.toml"
   let settings = config.read_text()?
-  let runner = f"\n[target.{project.host}]\nrunner = [\"{record}\", \"{theirs}\"]\n"
+  let runner = f"\n[target.'cfg(all(unix, not(windows)))']\nrunner = [\"{record}\", \"{theirs}\"]\n"
   config.write(settings + runner)
   let cargo = project.toolchain / "bin/cargo"
   env ({CARGO_TARGET_DIR: builds.target(project, "cargo").display(), RUSTC: (project.toolchain / "bin/rustc").display()}) {
