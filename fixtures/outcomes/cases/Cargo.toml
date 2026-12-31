@@ -1,0 +1,11 @@
+[package]
+name = "cases"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+answer = { path = "../answer" }
+
+[[test]]
+name = "custom"
+harness = false

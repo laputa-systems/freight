@@ -1,0 +1,152 @@
+##! Takes the words after `freight test` apart.
+use discovery
+use nextest
+use running
+use tables
+
+## What the caller asked for. `threads` is null when the profile decides, and `shard` is null for every test.
+export type Request = {
+  project: Str,
+  toolchain: Str,
+  target_dir: Str,
+  wrapper: Str,
+  crates: Str,
+  jobs: Int?,
+  build: List[Str],
+  common: List[Str],
+  profile: Str,
+  filters: List[Str],
+  names: List[Str],
+  ignored: discovery.Ignored,
+  shard: Shard?,
+  threads: Int?,
+  retries: Int?,
+  fail_fast: Bool?,
+  failure_output: nextest.FailureOutput?,
+  rounds: Int,
+  only_failed: Bool,
+  list: Bool,
+  no_run: Bool,
+  form: running.Form,
+}
+
+## Every `count`th test, starting with the one at `index`, which counts from 1.
+export type Shard = {index: Int, count: Int}
+
+const NONE = Request(
+  project: "", toolchain: "", target_dir: "", wrapper: "", crates: "", jobs: null, build: [], common: [], profile: "default",
+  filters: [], names: [], ignored: .Skip, shard: null, threads: null, retries: null, fail_fast: null, failure_output: null,
+  rounds: 1, only_failed: false, list: false, no_run: false, form: .Human,
+)
+
+const VALUED = [
+  "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--profile", "-P", "-E", "--filterset",
+  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format",
+]
+# The build's options that select packages and programs, and those that change how they are compiled.
+const SELECTING = ["-p", "--package", "--bin", "--test"]
+const COMPILING = ["--target", "--features", "-F"]
+const SELECTING_ALONE = ["--workspace", "--lib", "--bins", "--tests"]
+
+# Those of this command that a repeated run needs as well.
+const REPEATED = ["--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--profile", "-P"]
+
+const SHARD = rx"^slice:([0-9]+)/([0-9]+)$"
+
+pure number(option: Str, value: Str, least: Int) -> Result[Int, Error] {
+  let found = value.parse_uint() ?? -1
+  return Err(tables.PlanError.Malformed(f"{option} {value}")) when found < least
+  found
+}
+
+pure shard(value: Str) -> Result[Shard, Error] {
+  let parts = SHARD.captures(value)
+  return Err(tables.unsupported(f"--partition {value}; it takes slice:INDEX/COUNT")) when parts.is_empty()
+  let count = number("--partition", parts[2], 1)?
+  let index = number("--partition", parts[1], 1)?
+  return Err(tables.PlanError.Malformed(f"--partition {value}")) when index > count
+  Shard(index:, count:)
+}
+
+pure with_value(before: Request, option: Str, value: Str) -> Result[Request, Error] {
+  match option {
+    "--project" => {...before, project: value}
+    "--toolchain" => {...before, toolchain: value}
+    "--target-dir" => {...before, target_dir: value}
+    "--wrapper" => {...before, wrapper: value}
+    "--crates" => {...before, crates: value}
+    "--build-jobs" => {...before, jobs: number(option, value, 1)?}
+    "--profile" => {...before, profile: value}
+    "-P" => {...before, profile: value}
+    "-E" => {...before, filters: before.filters.push(value)}
+    "--filterset" => {...before, filters: before.filters.push(value)}
+    "--run-ignored" => {...before, ignored: value.require(discovery.Ignored)?}
+    "--partition" => {...before, shard: shard(value)?}
+    "--test-threads" => {...before, threads: number(option, value, 1)?}
+    "-j" => {...before, threads: number(option, value, 1)?}
+    "--retries" => {...before, retries: number(option, value, 0)?}
+    "--failure-output" => {...before, failure_output: value.require(nextest.FailureOutput)?}
+    "--stress" => {...before, rounds: number(option, value, 1)?}
+    else => {...before, form: value.require(running.Form)?}
+  }
+}
+
+## Whether the build covers every test program of the workspace.
+export pure whole_workspace(request: Request) -> Bool {
+  [word for word in request.build if word in SELECTING or word in SELECTING_ALONE] == ["--workspace"]
+}
+
+## Read the arguments. Those that Freight's builds know go to the build, a word without a dash is part of a test's name, and anything else is an error.
+export pure parse(words: List[Str]) -> Result[Request, Error] {
+  var request = NONE
+  var index = 0
+  while index < words.len() {
+    let cut = words[index].split("=", maxsplit: 1)
+    let option = cut[0]
+    index += 1
+    if ! option.starts_with("-") {
+      request = {...request, names: request.names.push(words[index - 1])}
+      continue
+    }
+    let attached = cut.len() > 1
+    if attached and option not in VALUED and option not in SELECTING and option not in COMPILING {
+      return Err(tables.PlanError.Malformed(f"{words[index - 1]}: {option} takes no value"))
+    }
+    match option {
+      "--failed" => { request = {...request, only_failed: true} }
+      "--list" => { request = {...request, list: true} }
+      "--no-run" => { request = {...request, no_run: true} }
+      "--no-fail-fast" => { request = {...request, fail_fast: false} }
+      "--fail-fast" => { request = {...request, fail_fast: true} }
+      else => {
+        if option not in VALUED and option not in SELECTING and option not in COMPILING {
+          request = {...request, build: request.build.push(option)}
+          if option not in SELECTING_ALONE {
+            request = {...request, common: request.common.push(option)}
+          }
+          continue
+        }
+        var value = ""
+        if attached {
+          value = cut[1]
+        } else if index < words.len() {
+          value = words[index]
+          index += 1
+        }
+        return Err(tables.PlanError.Malformed(f"{option} needs a value")) when value == ""
+        if option in VALUED {
+          request = with_value(request, option, value)?
+          if option in REPEATED {
+            request = {...request, common: [@request.common, option, value]}
+          }
+          continue
+        }
+        request = {...request, build: [@request.build, option, value]}
+        if option in COMPILING {
+          request = {...request, common: [@request.common, option, value]}
+        }
+      }
+    }
+  }
+  request
+}

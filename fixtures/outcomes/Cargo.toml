@@ -1,0 +1,6 @@
+[workspace]
+members = ["cases", "answer"]
+resolver = "3"
+
+[profile.dev]
+incremental = false

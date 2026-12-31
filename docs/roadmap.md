@@ -298,7 +298,7 @@ Each phase works end to end on a real workspace before the next one depends on i
 | T4 | FRT-12 | Doctests, `--affected`, faster execution | Doctest outcomes equal Cargo's, and `--affected` never skips a package that a change can reach |
 | T5 | FRT-13 | The fleet's test jobs on Freight | Each repository's Cargo test and nextest path is removed once its replacement passes |
 
-**T0 on 2026-12-30:** four of the five workspaces are done. `freight.xsh --tests` builds and lists the test programs; the `freight test` command comes with T1. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
+**T0 on 2026-12-30:** four of the five workspaces are done. `freight.xsh --tests` builds and lists the test programs. On nightly-2026-11-09 the planned units equal those of `cargo test --no-run --unit-graph`:
 
 | Workspace | Compared |
 | --- | --- |
@@ -310,7 +310,18 @@ Each phase works end to end on a real workspace before the next one depends on i
 
 `fixtures/testing` keeps this in the test suite, also after an edit to a dev-dependency, a feature and a profile, and compares each compiler run and each program's working directory and environment with Cargo's. Kache's 104 test programs were built under a tracer in 110 s with six jobs and no `cargo` among the started programs.
 
-T1 needs a supervised process group in Buildlib or XSH, so find out what exists before adding one.
+**T1 on 2026-12-31:** `freight test` runs the tests of a workspace. Compared with cargo-nextest 0.9.146 on x86-64 Linux:
+
+| Workspace | Result |
+| --- | --- |
+| `fixtures/outcomes` | The same outcomes. Nextest left two processes, Freight none |
+| Kache | The same 5,707 tests and outcomes |
+| Forge | The same 4,861 tests and outcomes. Three fail under both on that host |
+| Crabc | Open: its tests need its container's linker |
+| XSH | Open |
+| Tinyland | Not possible yet (FRT-14) |
+
+Kache's warm suite took a median of 214 s with Freight and 231 s with nextest over five interleaved pairs. The host was busy, so only the order of the two says something. Freight used more CPU time in each pair. A warm run of one of Kache's tests took a median of 156 ms, and 149 ms with nextest.
 
 T2 keeps discovery by the digest of the executable and the environment that listing can read, and timings in a local SQLite file. Order: tests that failed last time, then those of changed packages, then the longest. Shards are balanced by predicted time, and a run without history still works.
 

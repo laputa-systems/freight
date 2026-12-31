@@ -1,0 +1,214 @@
+##! Builds and runs a workspace's tests without Cargo and nextest.
+use discovery
+use filterset
+use nextest
+use planner
+use replay
+use report
+use running
+use test_arguments
+use tests as test_programs
+use workspace_build
+
+# The exit statuses of nextest.
+const TESTS_FAILED = 100
+const NO_TESTS = 4
+# As every command says that it was called wrongly.
+const REFUSED = 2
+
+const USAGE = """
+  usage: freight test [ARGUMENT...] [NAME...]
+
+  Builds the tests of the workspace in the current directory and runs each in a process of its own.
+
+    -p PKG, --workspace, --lib, --bins, --tests, --test NAME, --bin NAME   build and run these only
+    NAME                              run tests whose name contains it
+    -E FILTER                         run what package(), binary() and test() take
+    --failed                          run what failed last time
+    --run-ignored only|all            run ignored tests
+    --partition slice:INDEX/COUNT     run one of several shards
+    --profile NAME, --retries N, --test-threads N, --no-fail-fast, --failure-output WHEN   as in nextest
+    --stress N                        run the selection N times
+    --list, --no-run                  list the tests, or only build them
+    --format json                     print one JSON object for each test
+    --project DIR, --toolchain DIR, --target-dir DIR, --wrapper PROGRAM, --build-jobs N
+  """
+
+# What ran before this program took over its process, such as a job of the shell that started it.
+let BEFORE = running.children()?
+
+on HUP [process, time, io, error] {
+  let _ = running.stop_all(BEFORE)
+  exit 129
+}
+
+on INT [process, time, io, error] {
+  let _ = running.stop_all(BEFORE)
+  exit 130
+}
+
+on QUIT [process, time, io, error] {
+  let _ = running.stop_all(BEFORE)
+  exit 131
+}
+
+on TERM [process, time, io, error] {
+  let _ = running.stop_all(BEFORE)
+  exit 143
+}
+
+proc toolchain_of(project: Path) -> Result[Path, Error] {
+  cd (project) {
+    let sysroot = run.text rustc --print sysroot
+    Path(sysroot.trim())
+  }?
+}
+
+proc threads_of() -> Result[Int, Error] {
+  let count = if system.uname()?.sysname == "Linux" { run.text nproc } else { run.text getconf _NPROCESSORS_ONLN }
+  count.trim().parse_uint()?
+}
+
+# The names of the tests that failed and have not passed since.
+proc failures(file: Path) -> Result[List[Str], Error] {
+  if ! file.exists()? {
+    return Ok([])
+  }
+  [name for name in set.from(file.read_text()?.lines())] |> sort
+}
+
+# Every wanted test in every round, and of these only the shard's.
+pure narrowed(found: discovery.Selection, request: test_arguments.Request, before: List[Str]) -> discovery.Selection {
+  var tests: List[discovery.Test] = []
+  for index in range(found.tests.len()) {
+    continue when request.only_failed and report.name(found, index) not in before
+    if let shard = request.shard {
+      continue when index % shard.count != shard.index - 1
+    }
+    tests += [found.tests[index]]
+  }
+  {...found, tests: tests, skipped: found.skipped + found.tests.len() - tests.len()}
+}
+
+type Ready = {request: test_arguments.Request, project: Path, profile: nextest.Profile, standing: filterset.Filter, asked: filterset.Filter?}
+
+# What the arguments and the settings come to. An error here is the caller's.
+proc prepared(words: List[Str]) -> Result[Ready, Error] {
+  let request = test_arguments.parse(words)?
+  let _ = planner.arguments(request.build, true)?
+  let project = path.absolute(Path(if request.project == "" { "." } else { request.project }))?
+  let settings = nextest.profile(project, request.profile)?
+  let profile = {
+    ...settings, retries: request.retries ?? settings.retries, fail_fast: request.fail_fast ?? settings.fail_fast,
+    failure_output: request.failure_output ?? settings.failure_output,
+  }
+  let asked: filterset.Filter? = if request.filters.is_empty() {
+    null
+  } else {
+    filterset.either([filterset.parse(text)? for text in request.filters])
+  }
+  Ready(request:, project:, profile:, standing: filterset.parse(profile.filter)?, asked:)
+}
+
+proc refuse(why: Str) {
+  eprint f"freight test: {why}"
+  exit REFUSED
+}
+
+## Do what `cargo nextest run` does for the workspace in the current directory or in `--project`. The [README](../README.md) lists the arguments.
+proc main(...argv: List[Str]) {
+  if "--help" in argv or "-h" in argv {
+    print (USAGE)
+    return
+  }
+  let ready = prepared(argv)
+  if let Err(problem) = ready {
+    refuse(problem.message)
+  }
+  let {request, project, profile, standing, asked} = ready?
+  let target = Path(
+    if request.target_dir != "" { request.target_dir } else { e"CARGO_TARGET_DIR" ?? (project / "target").display() },
+  )
+  let toolchain = if request.toolchain == "" { toolchain_of(project)? } else { Path(request.toolchain) }
+  let cpus = threads_of()?
+  # Held until the tests have ended: another build would replace the programs.
+  let _lock = fs.lock(replay.lock_file(target)?)?
+  let built = workspace_build.carry_out(
+    workspace_build.Build(
+      toolchain:, project:, target_dir: target, jobs: request.jobs ?? cpus, wrapper: request.wrapper, crates: request.crates,
+      tests: true, arguments: request.build,
+    ),
+    workspace_build.Mode(plan: false, report_units: false, quiet: true),
+  )?
+  let programs = test_programs.executables(built)?
+  if request.no_run {
+    for {command} in programs {
+      print (command[command.len() - 1])
+    }
+    return
+  }
+
+  let ambient = replay.testing_env(target)?
+  let threads = request.threads ?? profile.threads ?? cpus
+  let state = path.absolute(target)? / ".freight/test-run"
+  state.mkdir(parents: true)?
+  let before = failures(state / "failed")?
+  let known = [filterset.Subject(package: program.package, binary: program.target, test: "") for program in programs]
+  if let filter = asked {
+    if let nothing = filterset.unmatched(filter, known) {
+      refuse(f"no test program of this build matches {nothing}")
+    }
+  }
+  if test_arguments.whole_workspace(request) {
+    if let nothing = filterset.unmatched(standing, known) {
+      refuse(f"no test program of the workspace matches {nothing}, which the profile's default-filter names")
+    }
+  }
+  # From here on what a program leaves behind comes back to this process, and nothing stays when it ends.
+  unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
+  defer { let _ = running.stop_all(BEFORE) }
+  let filter = if let extra = asked { filterset.all_of([standing, extra]) } else { standing }
+  let found = discovery.select(
+    [discovery.program(program, ambient) for program in programs], filter, request.names, request.ignored, threads,
+  )?
+  let once = narrowed(found, request, before)
+  if request.list {
+    for index in range(once.tests.len()) {
+      let test = once.tests[index]
+      let id = once.programs[test.program].id
+      if request.form == .Json { print (json.encode({kind: "listed", id: id, test: test.name})?) } else { print f"{id} {test.name}" }
+    }
+    return
+  }
+  if once.tests.is_empty() {
+    eprint "no tests to run"
+    exit NO_TESTS
+  }
+  let selection = {...once, tests: [test for _ in range(request.rounds) for test in once.tests]}
+
+  let outputs = state / "output"
+  outputs.remove()?
+  outputs.mkdir()?
+  let started = time.monotonic()?
+  let results = running.carry_out(
+    selection, running.Limits(profile:, threads:, outputs:, failed: state / "failed", form: request.form, common: request.common),
+  )?
+  let nanoseconds = time.monotonic()? - started
+
+  let totals = report.Totals(
+    results:, skipped: selection.skipped, unstarted: selection.tests.len() - results.len(), nanoseconds:,
+  )
+  if request.form == .Json { report.summarize_json(totals)? } else { report.summarize(selection, totals, profile, request.common)? }
+  if let junit = profile.junit {
+    report.junit(selection, totals, target / "nextest" / request.profile / junit)?
+  }
+  let passed = [report.name(selection, result.index) for result in results if result.passed]
+  let failed = set.from([report.name(selection, result.index) for result in results if ! result.passed])
+  # Also what failed only once, when the run ended before its next attempt.
+  let recorded = failures(state / "failed")?
+  let after = [failure for failure in set.from([@recorded, @[name for name in failed]]) if failure in failed or failure not in passed] |> sort
+  if after != recorded {
+    (state / "failed").write_atomic([f"{name}\n" for name in after].join(""))?
+  }
+  exit TESTS_FAILED when ! failed.is_empty()
+}

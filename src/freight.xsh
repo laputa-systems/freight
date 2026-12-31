@@ -1,4 +1,5 @@
 ##! Plans and builds a workspace without Cargo.
+use replay
 use tests as test_programs
 use workspace_build
 
@@ -21,6 +22,7 @@ cli main(
   report_units = false, tests = false, ...cargo_args: List[Str],
 ) {
   fail "--report-units requires an executed build" when report_units and plan
+  let _lock = fs.lock(replay.lock_file(target_dir)?)?
   let programs = workspace_build.carry_out(
     workspace_build.Build(toolchain:, project:, target_dir:, jobs:, wrapper:, crates:, tests:, arguments: cargo_args),
     workspace_build.Mode(plan:, report_units:, quiet: false),

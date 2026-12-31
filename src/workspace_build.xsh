@@ -17,7 +17,7 @@ proc default_crates() -> Result[Path, Error] {
   Path(e"XDG_CACHE_HOME" ?? f"{e"HOME"?}/.cache") / "freight/crates"
 }
 
-## Bring `build` up to date and return its test programs. The plan is kept and made again only when something that it depends on has changed.
+## Bring `build` up to date and return its test programs. Requires the lock of `replay.lock_file`. The plan is kept and made again only when something that it depends on has changed.
 export proc carry_out(build: Build, mode: Mode) -> Result[List[graph.TestProgram], Error] {
   let ambient = replay.ambient_env()?
   let {options, offline} = planner.arguments(build.arguments, build.tests)?
@@ -25,8 +25,6 @@ export proc carry_out(build: Build, mode: Mode) -> Result[List[graph.TestProgram
   let request = planner.request(build.toolchain, build.project, cache, options)?
   let target = path.absolute(build.target_dir)?
   let state = target / ".freight"
-  state.mkdir(parents: true)?
-  let _lock = fs.lock(state / "lock")?
   let settings = replay.settings(target, build.wrapper)?
   let key = replay.key(json.encode(request)?, settings)?
   let known = kept.load(state / "plan", key)

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs the subcommand as an XSH task with the runtime this checkout pins.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+usage='usage: freight test [ARGUMENT...]    see freight test --help'
+case "${1:-}" in
+    test) shift; exec sh "$here/bootstrap/buildlib-tasks" "$here/src/test.xsh" "$@" ;;
+    -h | --help) printf '%s\n' "$usage" ;;
+    *) printf '%s\n' "$usage" >&2; exit 2 ;;
+esac
