@@ -366,19 +366,21 @@ type Program = {
   test: Bool,
 }
 
-# The targets of the kind `kind`, which is also the name of their tables: those that the manifest lists and those among `found` that it leaves to Cargo.
+enum ProgramKind: Str { Binary = "bin", Example = "example", Test = "test", Benchmark = "bench" }
+
 pure programs(
-  manifest: Map[Any], package: Map[Any], root: Path, kind: Str, found: List[Found], edition: Str, what: Str,
+  manifest: Map[Any], package: Map[Any], root: Path, kind: ProgramKind, found: List[Found], edition: Str, what: Str,
 ) -> Result[List[CrateTarget], Error] {
-  let auto = if kind == "bench" { "autobenches" } else { f"auto{kind}s" }
-  let tested = kind != "example"
+  let key = f"{kind}"
+  let auto = if kind == .Benchmark { "autobenches" } else { f"auto{kind}s" }
+  let tested = kind != .Example
   var chosen: List[Program] = []
   var complete = ! tables.flag(package, auto, true)?
-  for value in (manifest.get(kind) ?? []).require(List[Any])? {
+  for value in (manifest.get(key) ?? []).require(List[Any])? {
     let table = value.require(Map[Any])?
-    tables.only(table, TARGET_FIELDS, f"a target in {kind} of {what}")?
+    tables.only(table, TARGET_FIELDS, f"a target in {kind} of {what}")
     let name = tables.text(table, "name")?
-    if kind == "test" and "crate-type" in table {
+    if kind == .Test and "crate-type" in table {
       return Err(tables.PlanError.Malformed(f"the test {name} of {what} has a crate type"))
     }
     var path = tables.text(table, "path")?
@@ -393,14 +395,14 @@ pure programs(
     chosen += [
       Program(
         name:, path:,
-        crate_types: if kind == "example" and "crate-type" in table { tables.words(table, "crate-type")? } else { ["bin"] },
+        crate_types: if kind == .Example and "crate-type" in table { tables.words(table, "crate-type")? } else { ["bin"] },
         required_features: tables.words(table, "required-features")?,
         harness: tables.flag(table, "harness", true)?,
         test: tables.flag(table, "test", tested)?,
       ),
     ]
   }
-  if tables.flag(package, auto, ! (kind in manifest) or edition != "2015")? {
+  if tables.flag(package, auto, ! (key in manifest) or edition != "2015") {
     let names = [item.name for item in chosen]
     let paths = [item.path for item in chosen]
     chosen += [
@@ -414,7 +416,7 @@ pure programs(
   [
     CrateTarget(
       target: model.Target(
-        kind: [kind], crate_types: item.crate_types, name: item.name,
+        kind: [key], crate_types: item.crate_types, name: item.name,
         src_path: (root / Path(item.path).normalize()).display(), edition:,
       ),
       required_features: item.required_features,
@@ -430,7 +432,7 @@ pure all_programs(
   manifest: Map[Any], package: Map[Any], root: Path, files: Layout, edition: Str, what: Str, untested: Bool,
 ) -> Result[List[CrateTarget], Error] {
   let main = if files.main { [Found(name: tables.text(package, "name")?, path: "src/main.rs")] } else { [] }
-  let bins = programs(manifest, package, root, "bin", main.extend(files.programs), edition, what)?
+  let bins = programs(manifest, package, root, .Binary, main.extend(files.programs), edition, what)?
   return bins when untested
 
   for value in (manifest.get("bench") ?? []).require(List[Any])? {
@@ -439,8 +441,8 @@ pure all_programs(
     }
   }
   [
-    @bins, @programs(manifest, package, root, "example", files.examples, edition, what)?,
-    @programs(manifest, package, root, "test", files.tests, edition, what)?,
+    @bins, @programs(manifest, package, root, .Example, files.examples, edition, what)?,
+    @programs(manifest, package, root, .Test, files.tests, edition, what)?,
   ]
 }
 
@@ -508,7 +510,7 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
     @build_script(package, root, files, edition)?,
   ]
   if targets.is_empty() or targets[0].target.kind == ["custom-build"] {
-    let benches = programs(document, package, root, "bench", files.benches, edition, what)?
+    let benches = programs(document, package, root, .Benchmark, files.benches, edition, what)?
     if benches.is_empty() {
       return Err(tables.PlanError.Malformed(f"{what} has no library, binary, or benchmark"))
     }
