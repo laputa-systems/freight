@@ -41,11 +41,13 @@ const USAGE = """
     -Z build-std[=CRATES] [-Z build-std-features=FEATURES]   build the standard library too, with --target
     --profile NAME, --retries N, --test-threads N, --no-fail-fast, --failure-output WHEN   as in nextest
     --stress N                        run the selection N times
+    --memory-mib TOTAL --job-memory-mib RESERVATION   cap build and test concurrency by reserved MiB per job
     --list, --no-run                  list the tests, or only build them
     --format json                     print one JSON object for each test
     --project DIR, --toolchain DIR, --target-dir DIR, --wrapper PROGRAM, --build-jobs N   build with these
 
   Ctrl-C kills the running tests. Except with --doc, it keeps the record for --failed.
+  Memory reservations bound scheduling; run under agent-admit for a hard memory limit.
 
   example: freight test -p my-crate -E 'test(parses)' --no-fail-fast
   """
@@ -194,7 +196,7 @@ proc main(...argv: List[Str]) {
   let cpus = threads_of()?
   # Held until the tests have ended: another build would replace the programs.
   let _lock = fs.lock(replay.lock_file(target)?)?
-  let jobs = request.jobs ?? cpus
+  let jobs = test_arguments.cap(request, request.jobs ?? cpus)
   let quiet = workspace_build.Mode(plan: false, report_units: false, quiet: true)
   let planned = workspace_build.prepare(
     workspace_build.Build(
@@ -235,7 +237,7 @@ proc main(...argv: List[Str]) {
   # From here on what a program leaves behind comes back to this process, and nothing stays when it ends.
   unix.pid1_setup([], subreaper: system.uname()?.sysname == "Linux", allow_non_pid1: true)?
   defer { clean_up() }
-  let threads = request.threads ?? profile.threads ?? cpus
+  let threads = test_arguments.cap(request, request.threads ?? profile.threads ?? cpus)
   let state = path.absolute(target)? / ".freight/test-run"
   state.mkdir(parents: true)?
   if request.doc {
