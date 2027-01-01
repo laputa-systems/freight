@@ -10,6 +10,13 @@ export error BuildsError = Failed
 # Holds no Cargo, so a Freight build that needs one fails.
 const BUILD_PATH = "/usr/local/bin:/usr/bin:/bin"
 
+## JSON lines printed by freight test and its list mode.
+export enum RecordKind: Str { Case = "test", Summary = "summary", Listed = "listed" }
+## Terminal status of an executed test.
+export enum Outcome: Str { Passed = "passed", Flaky = "flaky", Failed = "failed", TimedOut = "timed-out" }
+## List entries omit the outcome. Summaries omit the test name.
+export type RecordLine = {kind: RecordKind, test: Str?, outcome: Outcome?, attempts: Int?}
+
 ## A fixture's copy with the two target directories that build it.
 export type Project = {base: Path, root: Path, toolchain: Path, host: Str}
 
