@@ -11,6 +11,37 @@ type RawLocked = {name: Str, version: Str, source: Str?, checksum: Str?, depende
 
 type RawLockfile = {version: Int, package: List[Any]}
 
+## A patch Cargo recorded but did not include in its resolution.
+export type UnusedPatch = {name: Str, version: Str, source: Str?}
+
+## Read the unused patches without adding them to the package graph.
+export proc unused(file: Path) -> Result[List[UnusedPatch], Error] {
+  let document = toml.read(file)?.require(Map[Any])?
+  let patch = tables.table(document, "patch")?
+  tables.only(patch, ["unused"], "the patch table of Cargo.lock")?
+  let entries = (patch.get("unused") ?? []).require(List[Any])?
+  var found: List[UnusedPatch] = []
+  for entry in entries {
+    tables.only(entry.require(Map[Any])?, ["name", "version", "source"], "an unused patch of Cargo.lock")?
+    let item = entry.require(UnusedPatch)?
+    let _ = semver.sort_key(item.version)?
+    if item.name == "" or item in found {
+      return Err(tables.PlanError.Malformed("invalid or duplicate unused patch in Cargo.lock"))
+    }
+    if item.source != null and (! is_git(item.source) or item.source.split("#").len() != 2 or ! rx"^[0-9a-f]{40}$".matches(commit(item.source))) {
+      return Err(tables.unsupported(f"the source of unused patch {item.name}"))
+    }
+    if item.source != null {
+      let parts = declared(item.source).split("?rev=")
+      if parts.len() != 2 or parts[1] != commit(item.source) {
+        return Err(tables.unsupported(f"the unpinned revision of unused patch {item.name}"))
+      }
+    }
+    found += [item]
+  }
+  found
+}
+
 ## The key of a package among the locked ones.
 export pure key(name: Str, version: Str, source: Str) -> Str {
   f"{name} {version} ({source})"
@@ -28,7 +59,8 @@ pure chosen(keys: List[Str], wanted: Str) -> Result[Str, Error] {
 ## Read a lockfile as a map from keys to packages.
 export proc read(file: Path) -> Result[Map[Locked], Error] {
   let document = toml.read(file)?
-  tables.only(document.require(Map[Any])?, ["version", "package"], "Cargo.lock")?
+  tables.only(document.require(Map[Any])?, ["version", "package", "patch"], "Cargo.lock")?
+  let _ = unused(file)?
   let raw = document.require(RawLockfile)?
   if raw.version != 4 {
     return Err(tables.unsupported(f"version {raw.version} of Cargo.lock"))
