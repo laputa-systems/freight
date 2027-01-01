@@ -139,14 +139,19 @@ proc arrivals(queue: Queue) -> Result[Queue, Error] {
   Ok(queue)
 }
 
+## The next discovery batch fits in the slots not occupied by running tests. During a build the held tokens set capacity; afterwards the thread limit does. Pending programs beyond this batch wait for the next one.
+export pure available(pending: Int, building: Bool, held: Int, threads: Int, running_tests: Int) -> Int {
+  let capacity = if building { held } else { threads }
+  let free = capacity - running_tests
+  if free <= 0 { 0 } else if free < pending { free } else { pending }
+}
+
 # Listing a program runs it, so each concurrent listing needs a free slot as well.
 proc fetched(queue: Queue, wanted: selecting.Wanted, running_tests: Int, threads: Int) -> Result[Queue, Error] {
   let current = arrivals(queue)?
-  let capacity = if current.build == null { threads } else { current.held }
-  if ! current.pending.is_empty() and running_tests < capacity {
+  let count = available(current.pending.len(), current.build != null, current.held, threads, running_tests)
+  if count > 0 {
     let known = current.found.selection.tests.len()
-    let free = capacity - running_tests
-    let count = if free < current.pending.len() { free } else { current.pending.len() }
     let found = selecting.joined(current.found, selecting.choose(current.pending[0..count], {...wanted, jobs: count})?)
     let waiting = current.tests[current.next..]
     let again = [test for test in waiting if test.attempt > 1]
