@@ -1,9 +1,24 @@
 use builds
 use test_arguments
 
+# Only the first two selected children rendezvous. The timeout is a failure watchdog,
+# not a timing assertion; no child may wait forever if its peer never arrives.
+const GATE = r"""#!/bin/sh
+set -eu
+if mkdir "$MEMORY_BARRIER/first" 2>/dev/null; then
+    timeout 30 cat "$MEMORY_BARRIER/ready" > /dev/null
+elif mkdir "$MEMORY_BARRIER/second" 2>/dev/null; then
+    timeout 30 sh -c 'printf ready > "$MEMORY_BARRIER/ready"'
+fi
+"""
+
 const WRAPPER = r"""#!/bin/sh
 printf 'start\n' >> "$MEMORY_TRACE"
-sleep 0.25
+# These independent roots of fixtures/testing can be compiled at the same time.
+case " $* " in
+    *" --crate-name answer_macro "*|*" --crate-name own_main "*)
+        if [ "$MEMORY_GATE" = 1 ]; then "$MEMORY_BARRIER/gate" || exit $?; fi ;;
+esac
 "$@"
 result=$?
 printf 'end\n' >> "$MEMORY_TRACE"
@@ -20,10 +35,17 @@ fn counted() {
     let path = std::env::var("MEMORY_TRACE").unwrap();
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
     writeln!(file, "start").unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    if std::env::var("MEMORY_GATE").unwrap() == "1" {
+        assert!(std::process::Command::new(std::env::var("MEMORY_BARRIER").unwrap() + "/gate").status().unwrap().success());
+    }
     writeln!(file, "end").unwrap();
 }
 """
+
+proc barrier(base: Path) -> Result[Unit, Error] {
+  (base / "gate").write(GATE, mode: 0o755)?
+  fs.mkfifo(base / "ready", 0o600)
+}
 
 proc peak(file: Path) -> Result[Int, Error] {
   var active = 0
@@ -77,13 +99,18 @@ test memory_reservations_cap_cold_compiler_jobs { |ctx|
     let wrapper = project.base / "wrapper"
     let trace = project.base / "compiler-trace"
     wrapper.write(WRAPPER, mode: 0o755)
-    env ({MEMORY_TRACE: trace.display()}) {
+    barrier(project.base)?
+    env ({MEMORY_TRACE: trace.display(), MEMORY_BARRIER: project.base.display(), MEMORY_GATE: if expected == 4 { "1" } else { "0" }}) {
       let command = builds.test_command(project, ["--workspace", "--no-run", "--wrapper", wrapper.display(), "--build-jobs", "4", "--memory-mib", total, "--job-memory-mib", "64"])?[1..]
       let result = run.capture --text sh @command
       test.eq(result.status.shell_code()?, 0, result.stderr)?
       let observed = peak(trace)?
       test.ok(observed <= expected, f"compiler peak {observed} exceeds {expected}")?
-      if expected == 4 { test.ok(observed > 1, "generous budget permits parallel compiler jobs")? }
+      if expected == 1 { test.eq(observed, 1, "narrow compiler peak")? }
+      if expected == 4 {
+        test.ok((project.base / "second").exists()?, "two independent compiler units reached the rendezvous")?
+        test.ok(observed > 1, "generous budget permits parallel compiler jobs")?
+      }
     }?
   }
 }
@@ -92,13 +119,17 @@ test memory_reservations_cap_warm_test_threads { |ctx|
   let project = builds.fixture(ctx, "outcomes")?
   builds.apply(project, builds.Edit(name: "measure concurrent tests", file: "cases/tests/failing.rs", old: "fn passes() {}", new: TESTS))?
   let trace = project.base / "test-trace"
-  env ({MEMORY_TRACE: trace.display()}) {
-    for {budget, expected} in [
-      {budget: ["--memory-mib", "64", "--job-memory-mib", "64"], expected: 1},
-      {budget: ["--memory-mib", "256", "--job-memory-mib", "64"], expected: 2},
-      {budget: [], expected: 2},
-    ] {
-      trace.write("")
+  for {name, budget, expected} in [
+    {name: "narrow", budget: ["--memory-mib", "64", "--job-memory-mib", "64"], expected: 1},
+    {name: "wide", budget: ["--memory-mib", "256", "--job-memory-mib", "64"], expected: 2},
+    {name: "unreserved", budget: [], expected: 2},
+  ] {
+    trace.write("")
+    # Each wide run needs a fresh latch, including the unreserved run.
+    let latch = project.base / f"latch-{name}"
+    latch.mkdir()?
+    barrier(latch)?
+    env ({MEMORY_TRACE: trace.display(), MEMORY_BARRIER: latch.display(), MEMORY_GATE: if expected == 2 { "1" } else { "0" }}) {
       let args = ["--format", "json", "--test", "failing", "-E", "test(passes)", "--test-threads", "2", "--build-jobs", "4", @budget, "--stress", "2"]
       let command = builds.test_command(project, args)?[1..]
       let result = run.capture --text sh @command
@@ -108,8 +139,9 @@ test memory_reservations_cap_warm_test_threads { |ctx|
       test.eq(selected, ["passes", "passes", "second_passes", "second_passes"], "both tests execute twice")?
       let observed = peak(trace)?
       test.eq(observed, expected, f"test thread peak with budget {budget.join(" ")}")?
-    }
-  }?
+      if expected == 2 { test.ok((latch / "second").exists()?, "two tests reached the rendezvous")? }
+    }?
+  }
 }
 
 test memory_reservations_cap_documentation_threads { |ctx|
@@ -119,20 +151,26 @@ test memory_reservations_cap_documentation_threads { |ctx|
 /// use std::io::Write;
 /// let mut file = std::fs::OpenOptions::new().create(true).append(true).open(std::env::var("MEMORY_TRACE").unwrap()).unwrap();
 /// writeln!(file, "start").unwrap();
-/// std::thread::sleep(std::time::Duration::from_millis(300));
+/// if std::env::var("MEMORY_GATE").unwrap() == "1" {
+///     assert!(std::process::Command::new(std::env::var("MEMORY_BARRIER").unwrap() + "/gate").status().unwrap().success());
+/// }
 /// writeln!(file, "end").unwrap();
 /// ```
 """
   source.write(f"{example}{example}pub fn expected() -> u32 {{ 42 }}\n")?
   let trace = project.base / "doc-trace"
-  env ({MEMORY_TRACE: trace.display()}) {
-    for {total, expected} in [{total: "64", expected: 1}, {total: "256", expected: 2}] {
-      trace.write("")
+  for {total, expected} in [{total: "64", expected: 1}, {total: "256", expected: 2}] {
+    trace.write("")
+    let latch = project.base / f"latch-{total}"
+    latch.mkdir()?
+    barrier(latch)?
+    env ({MEMORY_TRACE: trace.display(), MEMORY_BARRIER: latch.display(), MEMORY_GATE: if expected == 2 { "1" } else { "0" }}) {
       let args = ["--doc", "-p", "helper", "--test-threads", "2", "--memory-mib", total, "--job-memory-mib", "64"]
       let command = builds.test_command(project, args)?[1..]
       let result = run.capture --text sh @command
       test.eq(result.status.shell_code()?, 0, result.stderr)?
       test.eq(peak(trace)?, expected, f"documentation thread peak with budget {total}")?
-    }
-  }?
+      if expected == 2 { test.ok((latch / "second").exists()?, "two doctests reached the rendezvous")? }
+    }?
+  }
 }
