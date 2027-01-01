@@ -37,6 +37,7 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 | `--release`, `--cargo-profile NAME` | builds with a profile of `Cargo.toml` other than `test` |
 | `-Z build-std=CRATES`, `-Z build-std-features=FEATURES` | builds the standard library too, as Cargo does. It needs `--target`. |
 | `--profile NAME`, `--retries N`, `--test-threads N`, `--no-fail-fast`, `--failure-output WHEN` | as in nextest |
+| `--memory-mib TOTAL --job-memory-mib RESERVATION` | reserve this many MiB per job across compilation and testing |
 | `--stress N` | runs the selection N times |
 | `--list`, `--no-run` | lists the tests, or only builds them and prints the programs |
 | `--format json` | prints one JSON object for each test and one for the summary |
@@ -44,7 +45,9 @@ From a workspace's root, `path/to/freight/freight test` builds the tests and run
 
 The features, `--target` and `--offline` are the build's. The exit status is 0 when every test passed, 100 when one failed, 4 when there was none to run, 2 when an argument, a filter or a setting is refused, and 3 when the build or the run itself failed.
 
-Tests start while other programs are still being compiled. A unit test waits for its own program, and an integration test also for every binary of the build. Tests and compilers share `--build-jobs` slots until the build ends; from then on `--test-threads` alone limits the tests. The summary's time then includes the build. A test failure that ends the run also stops the build. With `--list`, `--partition` or `--stress` the whole build comes first.
+Tests start while other programs are still being compiled. A unit test waits for its own program, and an integration test also for every binary of the build. Tests and compilers share `--build-jobs` slots until the build ends. The `--test-threads` limit applies to test processes during and after the build. The summary's time then includes the build. A test failure that ends the run also stops the build. With `--list`, `--partition` or `--stress` the whole build comes first.
+
+For a shared memory budget, pass both memory options as positive integers. For example, `--memory-mib 8192 --job-memory-mib 2048` allows at most four jobs at once, even with eight build jobs and eight test threads. Freight rounds the slot count down and rejects a budget smaller than one reservation. Choose a reservation large enough for a linker or test process and leave room for Freight itself. Reservations limit concurrency. Use a process group limit such as `agent-admit` for a hard memory ceiling.
 
 `--affected` counts uncommitted files and files that git does not know. A change to a package reaches every program that is compiled from it. It also reaches programs of packages whose sources contain a path to the changed file, look for their files above their own directory, or name a binary that the change reaches. A change to a manifest, `Cargo.lock`, a toolchain file, Cargo's or nextest's configuration, or a file outside every package reaches everything. A test that puts together the name of another package's file or binary from parts can be missed, so run everything before a release.
 

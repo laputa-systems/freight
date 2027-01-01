@@ -380,7 +380,7 @@ T2 keeps the tests of each program and the last time of each test in `TARGET/.fr
 
 Most of that comes from starting the longest tests early. A simulation from recorded times gives Kache's suite only 1 to 3% with up to 16 threads. In runs that stop at the first failure, it came after 0.3 to 0.4 s with a history and after 0.5 to 9.3 s without, five times each. Running the longest of the failed tests first had made that 31 s, because it waits for a timeout.
 
-**T3 on 2026-12-31:** `freight test` runs the build in a process of its own and starts the tests of each program when its tasks are done. Each test holds a token of the pool that the build's tasks and compiler threads share, so all of them together stay within `--build-jobs`. Nothing accounts for memory yet (FRT-11).
+**T3 on 2026-12-31:** `freight test` runs the build in a process of its own and starts the tests of each program when its tasks are done. Each test holds a token of the pool that the build's tasks and compiler threads share, so all of them together stay within `--build-jobs`. These measurements predate memory reservations.
 
 Kache's workspace was built from nothing and tested three times with each tool, in turns, with eight jobs and eight test threads. Both ran the same 5,707 tests, and all passed:
 
@@ -391,6 +391,8 @@ Kache's workspace was built from nothing and tested three times with each tool, 
 | 3 | 213 s | 173 s |
 
 The host was busy, so read the difference within each pair: 11 to 22% less time with Freight. Freight used 1 to 11% more CPU time in user mode. In its runs the first test started after 22 to 23 s, the last compiler ended after 150 to 159 s, and tests ran beside compilers for about 100 s.
+
+**T3 memory admission (FRT-11).** `--memory-mib` and `--job-memory-mib` together cap the shared build and test pool and also limit discovery and execution after compilation ends. The caller chooses one reservation size for both compilers and tests. Run the entire command under a hard memory limit to contain a job that exceeds its reservation.
 
 **T4 on 2026-12-31:** `freight test --doc` runs the examples in documentation and `freight test --affected` the tests that a change can reach. Compared with `cargo test --doc --workspace` on x86-64 Linux:
 

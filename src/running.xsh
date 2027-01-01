@@ -131,23 +131,29 @@ type Queue = {
   found: discovery.Found, tests: List[Waiting], next: Int, build: beside.Build?, pending: List[graph.TestProgram], held: Int, requests: List[ProcessHandle], built: Bool,
 }
 
-# Add the tests of the programs that the build has finished. A failed test that runs again stays ahead of them.
-proc fetched(queue: Queue, wanted: selecting.Wanted, running_tests: Int, threads: Int) -> Result[Queue, Error] {
-  var current = queue
+proc arrivals(queue: Queue) -> Result[Queue, Error] {
   if let build = queue.build {
     let ready = beside.arrived(build)?
-    current = {...current, pending: [@current.pending, @ready.programs], build: ready.build}
+    return Ok({...queue, pending: [@queue.pending, @ready.programs], build: ready.build})
   }
+  Ok(queue)
+}
+
+# Listing a program runs it, so each concurrent listing needs a free slot as well.
+proc fetched(queue: Queue, wanted: selecting.Wanted, running_tests: Int, threads: Int) -> Result[Queue, Error] {
+  let current = arrivals(queue)?
   let capacity = if current.build == null { threads } else { current.held }
   if ! current.pending.is_empty() and running_tests < capacity {
     let known = current.found.selection.tests.len()
-    let found = selecting.joined(current.found, selecting.choose(current.pending[0..1], {...wanted, jobs: 1})?)
+    let free = capacity - running_tests
+    let count = if free < current.pending.len() { free } else { current.pending.len() }
+    let found = selecting.joined(current.found, selecting.choose(current.pending[0..count], {...wanted, jobs: count})?)
     let waiting = current.tests[current.next..]
     let again = [test for test in waiting if test.attempt > 1]
     let first = [test.index for test in waiting if test.attempt == 1]
     let all = [@first, @[index for index in range(found.selection.tests.len()) if index >= known]]
     let tests = [@again, @[Waiting(index:, attempt: 1) for index in selecting.ordered(found, all, wanted)]]
-    return Ok({...current, found: found, tests: tests, next: 0, pending: current.pending[1..]})
+    return Ok({...current, found: found, tests: tests, next: 0, pending: current.pending[count..]})
   }
   Ok(current)
 }
@@ -167,12 +173,8 @@ proc balanced(queue: Queue, running_tests: Int, threads: Int) -> Result[Queue, E
 
 # The build has ended, so tests need no tokens any more. One that this run has stopped has not failed.
 proc without_build(queue: Queue, ok: Bool, stopped: Bool) -> Result[Queue, Error] {
-  var last = if ok and ! stopped { queue } else { {...queue, tests: [], next: 0, pending: []} }
+  let last = if ok and ! stopped { arrivals(queue)? } else { {...queue, tests: [], next: 0, pending: []} }
   if ok and ! stopped {
-    if let build = last.build {
-      let ready = beside.arrived(build)?
-      last = {...last, pending: [@last.pending, @ready.programs], build: ready.build}
-    }
     for program in last.build?.waiting ?? [] {
       fail f"the build ended without saying that {program.executable} is finished"
     }
@@ -204,8 +206,10 @@ export proc carry_out(
       active += [start(selection, limits, queue.tests[queue.next])?]
       queue = {...queue, next: queue.next + 1}
     }
-    break when active.is_empty() and queue.build == null and queue.pending.is_empty()
-    continue when active.is_empty() and queue.build == null and ! queue.pending.is_empty()
+    if active.is_empty() and queue.build == null {
+      break when queue.pending.is_empty()
+      continue
+    }
     queue = balanced(queue, active.len(), limits.threads)?
 
     # What ended of the processes that this one adopted. The tests keep their status.
