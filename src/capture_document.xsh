@@ -2,6 +2,7 @@
 use capture_model as model
 use capture_source
 use platforms
+use unit_order
 
 ## Input that Freight does not replay.
 export error CaptureError = Unsupported | Malformed
@@ -394,6 +395,7 @@ export proc document(
       records[package.id] = package_record(package, workspace_root)?
     }
   }
+  let ordered = unit_order.canonical(units, roots, records)?
   let manifests = [Path(package.manifest_path) for package in packages if package.source == null and ! model.is_standard(package.id)]
   let toolchain = Path(tools.toolchain)
   let deciding = [
@@ -422,8 +424,8 @@ export proc document(
     builds_standard: true in [model.is_standard(unit.package) for unit in units],
     config_env: tools.config_env,
     packages: records,
-    units:,
-    roots:,
+    units: ordered.units,
+    roots: ordered.roots,
   )
 }
 
