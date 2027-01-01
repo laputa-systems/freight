@@ -1,6 +1,7 @@
 ##! Runs each test in a process of its own and leaves nothing of it behind.
 use beside
 use discovery
+use graph
 use history
 use jobserver
 use nextest
@@ -127,25 +128,28 @@ proc remember(file: Path, name: Str) -> Result[Unit, Error] {
 
 # The tests to run, those from `next` on still waiting, and the build that brings more of them. Each running test holds one of the build's tokens, of which this process has `held`, and `requests` wait for more. `built` turns false when the build fails.
 type Queue = {
-  found: discovery.Found, tests: List[Waiting], next: Int, build: beside.Build?, held: Int, requests: List[ProcessHandle], built: Bool,
+  found: discovery.Found, tests: List[Waiting], next: Int, build: beside.Build?, pending: List[graph.TestProgram], held: Int, requests: List[ProcessHandle], built: Bool,
 }
 
 # Add the tests of the programs that the build has finished. A failed test that runs again stays ahead of them.
-proc fetched(queue: Queue, wanted: selecting.Wanted) -> Result[Queue, Error] {
+proc fetched(queue: Queue, wanted: selecting.Wanted, running_tests: Int, threads: Int) -> Result[Queue, Error] {
+  var current = queue
   if let build = queue.build {
     let ready = beside.arrived(build)?
-    return Ok(queue) when ready.programs.is_empty()
-
-    let known = queue.found.selection.tests.len()
-    let found = selecting.joined(queue.found, selecting.choose(ready.programs, wanted)?)
-    let waiting = queue.tests[queue.next..]
+    current = {...current, pending: [@current.pending, @ready.programs], build: ready.build}
+  }
+  let capacity = if current.build == null { threads } else { current.held }
+  if ! current.pending.is_empty() and running_tests < capacity {
+    let known = current.found.selection.tests.len()
+    let found = selecting.joined(current.found, selecting.choose(current.pending[0..1], {...wanted, jobs: 1})?)
+    let waiting = current.tests[current.next..]
     let again = [test for test in waiting if test.attempt > 1]
     let first = [test.index for test in waiting if test.attempt == 1]
     let all = [@first, @[index for index in range(found.selection.tests.len()) if index >= known]]
     let tests = [@again, @[Waiting(index:, attempt: 1) for index in selecting.ordered(found, all, wanted)]]
-    return Ok({...queue, found: found, tests: tests, next: 0, build: ready.build})
+    return Ok({...current, found: found, tests: tests, next: 0, pending: current.pending[1..]})
   }
-  Ok(queue)
+  Ok(current)
 }
 
 # Ask for the tokens that the waiting tests need, and give back those that nothing uses.
@@ -153,7 +157,7 @@ proc balanced(queue: Queue, running_tests: Int, threads: Int) -> Result[Queue, E
   if let build = queue.build {
     jobserver.give_back(build.pool, queue.held - running_tests)?
     var requests = queue.requests
-    while requests.len() < queue.tests.len() - queue.next and running_tests + requests.len() < threads {
+    while requests.len() < queue.tests.len() - queue.next + queue.pending.len() and running_tests + requests.len() < threads {
       requests += [jobserver.request(build.pool)?]
     }
     return Ok({...queue, held: running_tests, requests: requests})
@@ -162,9 +166,13 @@ proc balanced(queue: Queue, running_tests: Int, threads: Int) -> Result[Queue, E
 }
 
 # The build has ended, so tests need no tokens any more. One that this run has stopped has not failed.
-proc without_build(queue: Queue, wanted: selecting.Wanted, ok: Bool, stopped: Bool) -> Result[Queue, Error] {
-  let last = if ok and ! stopped { fetched(queue, wanted)? } else { {...queue, tests: [], next: 0} }
+proc without_build(queue: Queue, ok: Bool, stopped: Bool) -> Result[Queue, Error] {
+  var last = if ok and ! stopped { queue } else { {...queue, tests: [], next: 0, pending: []} }
   if ok and ! stopped {
+    if let build = last.build {
+      let ready = beside.arrived(build)?
+      last = {...last, pending: [@last.pending, @ready.programs], build: ready.build}
+    }
     for program in last.build?.waiting ?? [] {
       fail f"the build ended without saying that {program.executable} is finished"
     }
@@ -183,20 +191,21 @@ export proc carry_out(
   let {profile, form, common} = limits
   let shown = form == .Human
   var queue = Queue(
-    found: first, tests: [Waiting(index:, attempt: 1) for index in places], next: 0, build: building, held: 0, requests: [], built: true,
+    found: first, tests: [Waiting(index:, attempt: 1) for index in places], next: 0, build: building, pending: [], held: 0, requests: [], built: true,
   )
   var results: List[report.Ended] = []
   var active: List[Active] = []
   var stopped = false
   while true {
-    queue = fetched(queue, wanted)? when ! stopped
+    queue = fetched(queue, wanted, active.len(), limits.threads)? when ! stopped
     let selection = queue.found.selection
     let allowed = if queue.build == null { limits.threads } else { queue.held }
     while active.len() < allowed and queue.next < queue.tests.len() {
       active += [start(selection, limits, queue.tests[queue.next])?]
       queue = {...queue, next: queue.next + 1}
     }
-    break when active.is_empty() and queue.build == null
+    break when active.is_empty() and queue.build == null and queue.pending.is_empty()
+    continue when active.is_empty() and queue.build == null and ! queue.pending.is_empty()
     queue = balanced(queue, active.len(), limits.threads)?
 
     # What ended of the processes that this one adopted. The tests keep their status.
@@ -221,7 +230,7 @@ export proc carry_out(
     if ended.index >= active.len() {
       let request = ended.index - active.len()
       if request == queue.requests.len() {
-        queue = without_build(queue, wanted, ended.status.ok, stopped)?
+        queue = without_build(queue, ended.status.ok, stopped)?
       } else {
         fail "a test could not wait for a token of the build" when ! ended.status.ok
         queue = {...queue, held: queue.held + 1, requests: [@queue.requests[0..request], @queue.requests[request + 1..]]}
@@ -248,7 +257,7 @@ export proc carry_out(
     if failed {
       if profile.fail_fast and ! stopped {
         stopped = true
-        queue = {...queue, tests: [], next: 0}
+        queue = {...queue, tests: [], next: 0, pending: []}
         if let build = queue.build {
           beside.stop(build)
         }
