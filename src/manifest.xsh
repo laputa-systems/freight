@@ -94,6 +94,7 @@ export type Layout = {
   programs: List[Found],
   examples: List[Found],
   tests: List[Found],
+  benches: List[Found],
 }
 
 proc found_in(root: Path, dir: Str) -> Result[List[Found], Error] {
@@ -119,7 +120,7 @@ export proc layout(root: Path, untested: Bool = false) -> Result[Layout, Error] 
     library: (root / "src/lib.rs").exists()?, main: (root / "src/main.rs").exists()?,
     script: (root / "build.rs").exists()?, readme: if readmes.is_empty() { "" } else { readmes[0] },
     programs: found_in(root, "src/bin")?, examples: if untested { [] } else { found_in(root, "examples")? },
-    tests: if untested { [] } else { found_in(root, "tests")? },
+    tests: if untested { [] } else { found_in(root, "tests")? }, benches: found_in(root, "benches")?,
   )
 }
 
@@ -369,7 +370,7 @@ type Program = {
 pure programs(
   manifest: Map[Any], package: Map[Any], root: Path, kind: Str, found: List[Found], edition: Str, what: Str,
 ) -> Result[List[CrateTarget], Error] {
-  let auto = f"auto{kind}s"
+  let auto = if kind == "bench" { "autobenches" } else { f"auto{kind}s" }
   let tested = kind != "example"
   var chosen: List[Program] = []
   var complete = ! tables.flag(package, auto, true)?
@@ -507,7 +508,10 @@ export pure parse(document: Map[Any], root: Path, files: Layout, source: Str, sh
     @build_script(package, root, files, edition)?,
   ]
   if targets.is_empty() or targets[0].target.kind == ["custom-build"] {
-    return Err(tables.PlanError.Malformed(f"{what} has no library and no binary"))
+    let benches = programs(document, package, root, "bench", files.benches, edition, what)?
+    if benches.is_empty() {
+      return Err(tables.PlanError.Malformed(f"{what} has no library, binary, or benchmark"))
+    }
   }
   Manifest(
     root:,
