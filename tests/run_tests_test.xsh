@@ -7,6 +7,7 @@ type Told = {kind: Str, id: Str?, test: Str?, outcome: Str?, attempts: Int?, cod
 type Selected = {arguments: List[Str], tests: List[Str]}
 
 type Run = {code: Int, records: List[Told], stdout: Str, stderr: Str}
+type Remembered = {test: Str}
 
 proc run_tests(project: builds.Project, arguments: List[Str]) -> Result[Run, Error] {
   let command = builds.test_command(project, ["--format", "json", @arguments])?[1..]
@@ -315,6 +316,53 @@ test a_cancelled_run_leaves_nothing { |ctx|
     let again = run_tests(project, ["--failed", "--list"])?
     test.eq([record.test ?? "" for record in again.records], ["panics"], f"{signal}: what failed before")?
   }
+}
+
+test interruption_stops_a_live_test_descendant_without_remembering_success { |ctx|
+  let project = builds.fixture(ctx, "outcomes")?
+  builds.apply(project, builds.Edit(
+    name: "a live child", file: "cases/tests/failing.rs",
+    old: "fn passes() {}",
+    new: r"""fn passes() {
+    let _child = Command::new("sh").args(["-c", "printf '%s\\n' \"$$\" > \"$CHILD_MARK.tmp\" && mv \"$CHILD_MARK.tmp\" \"$CHILD_MARK\"; exec sleep 600"]).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(600));
+}""",
+  ))?
+  let mark = project.base / "child-pid"
+  let database = builds.target(project, "freight") / ".freight/test-run/history.db"
+  env ({CHILD_MARK: mark.display()}) {
+    test.eq(run_tests(project, ["--list", "-E", "binary(=failing) & test(=passes)"])?.code, 0, "the selected test is listed")?
+    test.ok(database.exists()?, "the test inventory is remembered")?
+    let command = builds.test_command(project, ["-E", "binary(=failing) & test(=passes)"])?
+    let handle = spawn process.command_argv(command[0], command, stdin: p"/dev/null", stderr: project.base / "cancelled")?
+    var running = true
+    defer {
+      if running {
+        if let Err(problem) = process.kill(handle.pid, signal: "INT") { eprint f"could not interrupt runner: {problem.message}" }
+        if let Err(problem) = wait handle { eprint f"could not wait for runner: {problem.message}" }
+      }
+    }
+    for _ in range(600) {
+      break when mark.exists()
+      time.sleep(50ms)
+    }
+    assert mark.exists()?, "the test descendant reported its PID"
+    let child = mark.read_text()?.trim() as UInt
+    assert child > 1, "the test descendant reported a valid PID"
+    assert (p"/proc" / f"{child}").exists()?, "the test descendant started before interruption"
+    process.kill(handle.pid, signal: "INT")
+    let status = wait handle?
+    running = false
+    test.eq(status.signal_number()?, 2, "the run reports interruption")?
+    for _ in range(100) {
+      break unless (p"/proc" / f"{child}").exists()?
+      time.sleep(50ms)
+    }
+    test.ok(! (p"/proc" / f"{child}").exists()?, "the test descendant ended")?
+    with db = sqlite.open(database, mode: .ReadOnly)? {
+      test.eq(sqlite.rows(db, "SELECT test FROM time")?.require(List[Remembered])?, [], "no completed test was remembered")?
+    }?
+  }?
 }
 
 test settings_that_are_not_understood_are_errors { |ctx|
