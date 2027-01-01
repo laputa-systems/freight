@@ -98,21 +98,40 @@ export pure registries(config: Map[Any]) -> Result[Map[Str], Error] {
 
 ## Read the configuration that applies in `project`. A nearer directory wins over a farther one, and Cargo's home comes last.
 export proc read(project: Path, cargo_home: Path) -> Result[Map[Any], Error] {
-  let files = capture_source.config_files(project, cargo_home)
+  let files = capture_source.config_files(path.absolute(project)?, path.absolute(cargo_home)?)
   let above = files[2..]
   let nearest_first = if files[0] in above { above } else { above.extend(files[..2]) }
   var config: Any = {}
+  var env_sources: Map[Path] = {}
   var next = nearest_first.len()
   while next > 0 {
     next -= 2
     for file in [nearest_first[next + 1], nearest_first[next]] {
       if file.exists()? {
-        config = merged(config, toml.read(file)?, "the configuration")?
+        let contents = toml.read(file)?.require(Map[Any])?
+        for {key, value} in tables.table(contents, "env")? {
+          if value is Str or "value" in value.require(Map[Any])? {
+            env_sources[key] = file.parent().parent()
+          }
+        }
+        config = merged(config, contents, "the configuration")?
         break
       }
     }
   }
-  let result = config.require(Map[Any])?
+  var result = config.require(Map[Any])?
+  var env_entries = tables.table(result, "env")?
+  for {key, value} in env_entries {
+    continue when value is Str
+    var entry = value.require(Map[Any])?
+    continue unless (entry.get("relative") ?? false).require(Bool)
+    let original = entry.get("value")?.require(Str)?
+    let base = env_sources.get(key)?
+    entry["value"] = if original.starts_with("/") { original } else { (base / original).display() }
+    entry["relative"] = false
+    env_entries[key] = entry
+  }
+  if "env" in result { result["env"] = env_entries }
   tables.only(result, FIELDS, "Cargo's configuration")?
   tables.only(tables.table(result, "build")?, BUILD_FIELDS, "build of Cargo's configuration")?
   if "feature-unification" in tables.table(result, "resolver")? {
