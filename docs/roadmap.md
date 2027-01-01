@@ -394,6 +394,17 @@ The host was busy, so read the difference within each pair: 11 to 22% less time 
 
 **T3 memory admission (FRT-11).** `--memory-mib` and `--job-memory-mib` together cap the shared build and test pool and also limit discovery and execution after compilation ends. The caller chooses one reservation size for both compilers and tests. Run the entire command under a hard memory limit to contain a job that exceeds its reservation.
 
+**Kache on 2027-01-01.** Freight `964e67db` and Cargo with nextest each built Kache `09b8597a` offline from a fresh target directory and a populated source cache on Linux x86-64. Both used the same musl nightly (2026-11-09), Git 2.56.0, four build jobs, four test threads and a container limited to four CPUs and 8 GiB. Freight reserved 2,048 MiB per slot from 8,192 MiB. Both passed the same 5,708 tests. Their inventories agreed on all 55 ignored tests.
+
+| Cold workspace build and test | Wall | CPU | Peak memory in the container |
+| --- | ---: | ---: | ---: |
+| Freight | 341 s | 986 s | 3,713,531,904 bytes |
+| Cargo with nextest | 386 s | 1,104 s | 3,699,118,080 bytes |
+
+Freight ran first in this single pair on a busy host. The 45 s difference describes this trial only. An earlier pair without Git failed the same six tests on both sides.
+
+A separate trace under the same limits passed all 419 tests in `kache-proofs` and `kache-e2e`. Relative to the start of the `rustix` compiler process, a `kache-proofs` test began at 2.754 s and exited at 2.756 s. The compiler exited at 3.527 s. The container peaked at 987,865,088 bytes.
+
 **T4 on 2026-12-31:** `freight test --doc` runs the examples in documentation and `freight test --affected` the tests that a change can reach. Compared with `cargo test --doc --workspace` on x86-64 Linux:
 
 | Workspace | Examples that ran |
