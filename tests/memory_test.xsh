@@ -1,8 +1,7 @@
 use builds
 use test_arguments
 
-# Only the first two selected children rendezvous. The timeout is a failure watchdog,
-# not a timing assertion; no child may wait forever if its peer never arrives.
+# The first two children meet at the FIFO. A deadline bounds a missing peer.
 const GATE = r"""#!/bin/sh
 set -eu
 if mkdir "$MEMORY_BARRIER/first" 2>/dev/null; then

@@ -28,7 +28,7 @@ case " $* " in
     : > "$ROOT/listed"
     case " $* " in
       *" --ignored "*)
-        if test "$FINISH_EARLY" = 0; then printf 'listed\n' > "$ROOT/listed_fifo"; fi
+        if test "$FINISH_EARLY" = 0; then timeout 30 sh -c 'printf "listed\n" > "$ROOT/listed_fifo"'; fi
         exit 0 ;;
     esac
     printf 'new_case: test\n' ;;
@@ -49,6 +49,7 @@ test "$listed" = listed
 
 proc probe(ctx: TestContext, finish_early: Bool) -> Result[Unit, Error] {
   let root = test.temp_dir(ctx)?
+  let watchdog = f"{process.which("timeout")?}"
   let first = root / "first"
   let listing = root / "listing"
   let builder = root / "builder"
@@ -64,10 +65,10 @@ proc probe(ctx: TestContext, finish_early: Bool) -> Result[Unit, Error] {
   fs.mkfifo(root / "listed_fifo", 0o600)?
   let pool = root / "pool"
   jobserver.create(pool, 1)?
-  let process = spawn process.command_argv(builder.display(), [builder.display()], env: {ROOT: root.display(), FINISH_EARLY: if finish_early { "1" } else { "0" }})?
+  let process = spawn process.command_argv(watchdog, [watchdog, "30", builder.display()], env: {ROOT: root.display(), FINISH_EARLY: if finish_early { "1" } else { "0" }})?
   let program = graph.TestProgram(package: "sample", kind: "test", target: "later", executable: listing.display(), arguments: [], runner: [], cwd: root.display(), env: {ROOT: root.display(), FINISH_EARLY: if finish_early { "1" } else { "0" }}, defaults: {}, scripts: [], searched: [], root: root.display(), library_dirs: [], scratch: "", own_main: true, needs: ["ready"], reach: [])
   let build = beside.Build(handle: process, finished:, pool:, waiting: [program])
-  let initial = discovery.Program(id: "initial", package: "initial", binary: "initial", selection: [], command: [first.display()], cwd: root, env: {ROOT: bytes.from_text(root.display())}, own_main: false)
+  let initial = discovery.Program(id: "initial", package: "initial", binary: "initial", selection: [], command: [watchdog, "30", first.display()], cwd: root, env: {ROOT: bytes.from_text(root.display())}, own_main: false)
   let found = discovery.Found(selection: {programs: [initial], tests: [{program: 0, name: "first", ignored: false}], skipped: 0}, new: {})
   let wanted = selecting.Wanted(filter: filterset.parse("all()")?, names: [], ignored: .Skip, only_failed: false, shard: null, failed: [], remembered: history.History(listings: {}, times: {}), ambient: {}, jobs: 4)
   let limits = running.Limits(profile: nextest.profile(root, "default")?, threads: 1, outputs: output, failed: root / "failed", form: .Json, common: [])

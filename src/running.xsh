@@ -139,7 +139,7 @@ proc arrivals(queue: Queue) -> Result[Queue, Error] {
   Ok(queue)
 }
 
-## The next discovery batch fits in the slots not occupied by running tests. During a build the held tokens set capacity; afterwards the thread limit does. Pending programs beyond this batch wait for the next one.
+## Bound discovery by free tokens during a build and free threads once it finishes.
 export pure available(pending: Int, building: Bool, held: Int, threads: Int, running_tests: Int) -> Int {
   let capacity = if building { held } else { threads }
   let free = capacity - running_tests
