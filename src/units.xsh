@@ -483,9 +483,6 @@ export pure plan(space: workspace.Workspace, activated: features.Activated, goal
   let order = range(finals.len()).collect() |> sort-by { |index| finals[index].order }
   var positions: Map[Int] = {}
   for index in range(order.len()) {
-    if index > 0 and finals[order[index]].order == finals[order[index - 1]].order {
-      return Err(tables.unsupported(f"two units of {finals[order[index]].node.package} that differ only in their dependencies"))
-    }
     positions[f"{order[index]}"] = index
   }
   let units = [

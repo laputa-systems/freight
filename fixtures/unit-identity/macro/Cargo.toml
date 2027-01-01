@@ -1,0 +1,11 @@
+[package]
+name = "unit-macro"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+middle = { path = "../middle" }
+leaf = { path = "../leaf", features = ["extra"] }

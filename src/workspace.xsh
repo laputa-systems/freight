@@ -175,6 +175,36 @@ pure fits(wanted: manifest.Requirement, key: Str, item: lockfile.Locked, locals:
   if wanted.path == "" { lockfile.declared(item.source) == wanted.source } else { key in locals and locals.get(key)?.manifest.root == Path(wanted.path) }
 }
 
+proc active_patches(patches: List[manifest.Requirement], unused: List[lockfile.UnusedPatch], locked: Map[lockfile.Locked]) -> Result[List[manifest.Requirement], Error] {
+  var active: List[manifest.Requirement] = []
+  var matched: List[lockfile.UnusedPatch] = []
+  for patch in patches {
+    var candidates: List[lockfile.UnusedPatch] = []
+    for item in unused {
+      continue when item.name != patch.package or ! semver.accepts(patch.version, item.version)?
+      if patch.path != "" and item.source == null {
+        let local = toml.read(Path(patch.path) / "Cargo.toml")?.require(Map[Any])?
+        let package = tables.table(local, "package")?
+        if tables.text(package, "name")? == item.name and tables.text(package, "version")? == item.version { candidates += [item] }
+      } else if patch.path == "" and item.source != null and lockfile.declared(item.source) == patch.source {
+        candidates += [item]
+      }
+    }
+    if candidates.len() > 1 { return Err(tables.unsupported(f"ambiguous unused patch {patch.name}")) }
+    if candidates.is_empty() {
+      active += [patch]
+    } else {
+      let item = candidates[0]
+      if item in matched or true in [entry.name == item.name for entry in locked.values()] {
+        return Err(stale(f"unused patch {item.name} may affect the package graph"))
+      }
+      matched += [item]
+    }
+  }
+  if matched.len() != unused.len() { return Err(stale("an unused patch is not declared")) }
+  active
+}
+
 # The locked packages that take the place of those from crates.io, by name and version.
 pure replacements(
   patches: List[manifest.Requirement], locked: Map[lockfile.Locked], locals: Map[Local],
@@ -254,9 +284,11 @@ export proc read(
     manifest.replacement(name, value, shared)?
     for {key: name, value} in tables.table(patch_tables, "crates-io")?
   ]
-  let patched = [Path(patch.path) for patch in patches if patch.path != ""]
+  let unused_patches = lockfile.unused(root / "Cargo.lock")?
+  let selected_patches = active_patches(patches, unused_patches, locked)?
+  let patched = [Path(patch.path) for patch in selected_patches if patch.path != ""]
   let locals = local_packages(root, document, shared, locked, known_folders, patched, standard)?
-  let replaced = replacements(patches, locked, locals)?
+  let replaced = replacements(selected_patches, locked, locals)?
 
   var ids: Map[Str] = {}
   for {key, value: item} in locked {
@@ -330,6 +362,9 @@ export proc read(
     var unlocked: List[Str] = []
     var claimed = set.from([key])
     for wanted in own.requirements {
+      if wanted.source == manifest.CRATES_IO and true in [patch.name == wanted.package for patch in unused_patches] {
+        return Err(stale(f"unused patch {wanted.package} may affect a dependency"))
+      }
       let found = candidates(wanted, item.dependencies, locked, locals, replaced)?
       if found.is_empty() {
         if member or (! wanted.optional and wanted.kind != manifest.Dev) {

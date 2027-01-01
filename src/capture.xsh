@@ -1,6 +1,7 @@
 ##! Runs Cargo once and writes the build it would do as a capture document. This is the only Freight program besides the recorder that starts Cargo.
 use capture_document
 use capture_model as model
+use configuration
 use profiles
 use tables
 
@@ -212,7 +213,9 @@ cli main(toolchain: Path, project: Path, out: Path, tests = false, ...cargo_args
     package.id for package in packages if package.id in used and has_public_dependencies(Path(package.manifest_path))?
   ])
   let units = [checked_unit(unit, telling)? for unit in raw_graph.units]
-  let config = json.decode(documents.config)?.require(Map[Any])?
+  var config = json.decode(documents.config)?.require(Map[Any])?
+  let source_config = configuration.read(project, capture_document.cargo_home()?)?
+  if "env" in source_config { config["env"] = source_config.get("env")? }
 
   let given = capture_document.environment()?
   let requested = capture_document.requested(given, requested_target(own_args)?)
