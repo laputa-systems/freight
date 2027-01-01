@@ -121,6 +121,9 @@ export proc finished(
   if wanted == nextest.Immediate or wanted == nextest.Both {
     eprint (failure(selection, result, common)?)
   }
+  if wanted == nextest.Never {
+    eprint f"again:  {again(selection, result.index, common)}"
+  }
 }
 
 pure listed(result: Ended, level: nextest.Level) -> Bool {
