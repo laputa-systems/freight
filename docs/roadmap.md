@@ -339,16 +339,32 @@ Each phase works end to end on a real workspace before the next one depends on i
 
 `fixtures/testing` keeps this in the test suite, also after an edit to a dev-dependency, a feature and a profile, and compares each compiler run and each program's working directory and environment with Cargo's. Kache's 104 test programs were built under a tracer in 110 s with six jobs and no `cargo` among the started programs.
 
-**T1 on 2026-12-31:** `freight test` runs the tests of a workspace. Compared with cargo-nextest 0.9.146 on x86-64 Linux:
+**T1 through 2027-01-01**
+
+These comparisons use cargo-nextest 0.9.146 on x86-64 Linux.
 
 | Workspace | Result |
 | --- | --- |
 | `fixtures/outcomes` | The same outcomes. Nextest left two processes, Freight none |
 | Kache | The same 5,707 tests and outcomes |
 | Forge | The same 4,861 tests and outcomes. Three fail under both on that host |
-| Crabc | Open: its tests need its container's linker |
+| Crabc | The same 2,833 selected tests and outcomes in its pinned container. Both passed 2,634 and failed 199 |
 | XSH | The same 6,404 tests and outcomes without the Graviola crates. 56 fail under both on that host |
 | Tinyland | The same 774 tests and outcomes in its test container. Three fail under both there |
+
+For Crabc `b6b31dc9`, both tools built the workspace offline in separate
+`scripts/lanes/rust-check.sh` containers with the project's mold linker.
+Both targeted `x86_64-unknown-linux-musl` with two build jobs and one test
+thread. Five ignored tests were excluded. Compare the selected lists by
+binary ID and test name, then compare the outcome of every selected case.
+The image lacked runtime fixtures, including the loader and the AArch64
+sysroot. Matching failures establish runner parity only.
+
+On `fixtures/testing`, the warm filter for `text_is_the_answer` ran one test
+under each runner. Freight finished 82–90 ms sooner in all eight pairs,
+alternating which tool ran first. The host was busy. The paired differences
+meet the added-latency target for that sample. Absolute times on an idle
+machine remain unmeasured.
 
 Kache's warm suite took a median of 214 s with Freight and 231 s with nextest over five interleaved pairs. The host was busy, so only the order of the two says something. Freight used more CPU time in each pair. A warm run of one of Kache's tests took a median of 156 ms, and 149 ms with nextest.
 
