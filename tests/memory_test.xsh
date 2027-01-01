@@ -1,12 +1,13 @@
 use builds
 use test_arguments
 
-# The first two children meet at the FIFO. A deadline bounds a missing peer.
+# A racing mkdir can report success to both children on Ubuntu 26.04.
+# Noclobber elects exactly one reader and one writer for the FIFO.
 const GATE = r"""#!/bin/sh
 set -eu
-if mkdir "$MEMORY_BARRIER/first" 2>/dev/null; then
+if (set -C; : > "$MEMORY_BARRIER/first") 2>/dev/null; then
     timeout 30 cat "$MEMORY_BARRIER/ready" > /dev/null
-elif mkdir "$MEMORY_BARRIER/second" 2>/dev/null; then
+elif (set -C; : > "$MEMORY_BARRIER/second") 2>/dev/null; then
     timeout 30 sh -c 'printf ready > "$MEMORY_BARRIER/ready"'
 fi
 """
@@ -132,7 +133,7 @@ test memory_reservations_cap_warm_test_threads { |ctx|
       let args = ["--format", "json", "--test", "failing", "-E", "test(passes)", "--test-threads", "2", "--build-jobs", "4", @budget, "--stress", "2"]
       let command = builds.test_command(project, args)?[1..]
       let result = run.capture --text sh @command
-      test.eq(result.status.shell_code()?, 0, result.stderr)?
+      test.eq(result.status.shell_code()?, 0, f"{name}: {result.stderr}{result.stdout}")?
       let records = [json.decode(line)?.require(builds.RecordLine)? for line in result.stdout.lines()]
       let selected = [record.test ?? "" for record in records if record.kind == .Case] |> sort
       test.eq(selected, ["passes", "passes", "second_passes", "second_passes"], "both tests execute twice")?
