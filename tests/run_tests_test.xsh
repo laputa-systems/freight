@@ -324,7 +324,7 @@ test interruption_stops_a_live_test_descendant_without_remembering_success { |ct
     name: "a live child", file: "cases/tests/failing.rs",
     old: "fn passes() {}",
     new: r"""fn passes() {
-    let _child = Command::new("sh").args(["-c", "echo $$ > \"$CHILD_MARK\"; exec sleep 600"]).spawn().unwrap();
+    let _child = Command::new("sh").args(["-c", "printf '%s\\n' \"$$\" > \"$CHILD_MARK.tmp\" && mv \"$CHILD_MARK.tmp\" \"$CHILD_MARK\"; exec sleep 600"]).spawn().unwrap();
     std::thread::sleep(Duration::from_secs(600));
 }""",
   ))?
@@ -335,16 +335,24 @@ test interruption_stops_a_live_test_descendant_without_remembering_success { |ct
     test.ok(database.exists()?, "the test inventory is remembered")?
     let command = builds.test_command(project, ["-E", "binary(=failing) & test(=passes)"])?
     let handle = spawn process.command_argv(command[0], command, stdin: p"/dev/null", stderr: project.base / "cancelled")?
+    var running = true
+    defer {
+      if running {
+        if let Err(problem) = process.kill(handle.pid, signal: "INT") { eprint f"could not interrupt runner: {problem.message}" }
+        if let Err(problem) = wait handle { eprint f"could not wait for runner: {problem.message}" }
+      }
+    }
     for _ in range(600) {
-      break when mark.exists()?
+      break when mark.exists()
       time.sleep(50ms)
     }
-    let started = mark.exists()?
-    let child = if started { mark.read_text()?.trim().parse_uint()? } else { 0 }
-    let alive = started and (p"/proc" / f"{child}").exists()?
-    process.kill(handle.pid, signal: "INT")?
+    assert mark.exists()?, "the test descendant reported its PID"
+    let child = mark.read_text()?.trim() as UInt
+    assert child > 1, "the test descendant reported a valid PID"
+    assert (p"/proc" / f"{child}").exists()?, "the test descendant started before interruption"
+    process.kill(handle.pid, signal: "INT")
     let status = wait handle?
-    test.ok(alive, "the test descendant started before interruption")?
+    running = false
     test.eq(status.signal_number()?, 2, "the run reports interruption")?
     for _ in range(100) {
       break unless (p"/proc" / f"{child}").exists()?
