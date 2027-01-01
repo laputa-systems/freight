@@ -13,6 +13,7 @@ export type Request = {
   wrapper: Str,
   crates: Str,
   jobs: Int?,
+  memory_slots: Int?,
   build: List[Str],
   common: List[Str],
   profile: Str,
@@ -35,14 +36,14 @@ export type Request = {
 }
 
 const NONE = Request(
-  project: "", toolchain: "", target_dir: "", wrapper: "", crates: "", jobs: null, build: [], common: [], profile: "default",
+  project: "", toolchain: "", target_dir: "", wrapper: "", crates: "", jobs: null, memory_slots: null, build: [], common: [], profile: "default",
   filters: [], names: [], ignored: .Skip, shard: null, threads: null, retries: null, fail_fast: null, failure_output: null,
   rounds: 1, only_failed: false, affected: false, base: "origin/HEAD", doc: false, list: false, no_run: false, form: .Human,
 )
 
 const VALUED = [
   "--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--build-jobs", "--cargo-profile", "--profile", "-P", "-E", "--filterset",
-  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format", "--base",
+  "--run-ignored", "--partition", "--test-threads", "-j", "--retries", "--failure-output", "--stress", "--format", "--base", "--memory-mib", "--job-memory-mib",
 ]
 # Those that add up when they are given more than once.
 const ADDED = ["-E", "--filterset"]
@@ -52,7 +53,7 @@ const COMPILING = ["--target", "--features", "-F", "-Z"]
 const SELECTING_ALONE = ["--workspace", "--lib", "--bins", "--tests"]
 
 # Those of this command that a repeated run needs as well.
-const REPEATED = ["--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--profile", "-P"]
+const REPEATED = ["--project", "--toolchain", "--target-dir", "--wrapper", "--crates", "--profile", "-P", "--memory-mib", "--job-memory-mib"]
 
 # What only programs with tests of their own can do. Rustdoc has its own way to build and choose the examples.
 const NOT_FOR_DOC = [
@@ -108,11 +109,18 @@ export pure whole_workspace(request: Request) -> Bool {
   [word for word in request.build if word in SELECTING or word in SELECTING_ALONE] == ["--workspace"]
 }
 
+## Apply the caller's optional per-job memory reservation to an existing concurrency limit.
+export pure cap(request: Request, limit: Int) -> Int {
+  if let slots = request.memory_slots { if slots < limit { slots } else { limit } } else { limit }
+}
+
 ## Read the arguments. Those that Freight's builds know go to the build, a word without a dash is part of a test's name, and anything else is an error.
 export pure parse(words: List[Str]) -> Result[Request, Error] {
   var request = NONE
   var given: List[Str] = []
   var options: List[Str] = []
+  var memory: Int? = null
+  var reservation: Int? = null
   var index = 0
   while index < words.len() {
     let word = words[index]
@@ -156,7 +164,13 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
           let full = match option { "-P" => "--profile", "-j" => "--test-threads", else => option }
           return Err(tables.PlanError.Malformed(f"{full} is given twice")) when full in given
           given += [full] when option not in ADDED
-          request = with_value(request, option, value)?
+          if option == "--memory-mib" {
+            memory = number(option, value, 1)?
+          } else if option == "--job-memory-mib" {
+            reservation = number(option, value, 1)?
+          } else {
+            request = with_value(request, option, value)?
+          }
           if option in REPEATED {
             request = {...request, common: [@request.common, option, value]}
           }
@@ -168,6 +182,13 @@ export pure parse(words: List[Str]) -> Result[Request, Error] {
         }
       }
     }
+  }
+  if let total = memory {
+    guard let per_job = reservation else { return Err(tables.PlanError.Malformed("--memory-mib requires --job-memory-mib")) }
+    guard total >= per_job else { return Err(tables.PlanError.Malformed("--memory-mib must cover one --job-memory-mib reservation")) }
+    request = {...request, memory_slots: total / per_job}
+  } else if reservation != null {
+    return Err(tables.PlanError.Malformed("--job-memory-mib requires --memory-mib"))
   }
   if request.doc {
     for option in options {
