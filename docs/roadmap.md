@@ -158,7 +158,7 @@ The linker that Cargo gives to the host's libraries when host and target differ 
 
 ### Kache's CI
 
-Since 2026-12-25 Kache's CI builds its x86_64 musl release binaries with Freight too, beside the Cargo job ([kache #344](https://github.com/joshuarli/kache/pull/344)). The job doesn't block, and nothing uses its binaries. In its first run on a hosted runner:
+Since 2026-12-25 Kache's CI builds its x86_64 musl release binaries with Freight too, beside the Cargo job ([kache #344](https://github.com/joshuarli/kache/pull/344)). At first the job didn't block, and nothing used its binaries. In its first run on a hosted runner:
 
 - the plans of `kache` and `kache-e2e` equalled Cargo's, and no `cargo` was in the container during the build;
 - all 50 end-to-end fixtures passed on Freight's binaries, and so did the negative control;
@@ -225,7 +225,7 @@ These are replays of one tree, so they don't count toward the five code changes.
 
 The end-to-end fixtures and both compiler oracles passed on Freight's binaries in all five. The first four runs are those of the pull requests, and the last is main's. The ARM64 job of #375's pull request failed once in the measurement step, after Freight had built. Cancellation, hardening and reproducibility were shown by the replays above.
 
-So every gate passes except speed, which misses by 1.3% on x86_64 and 2.3% on ARM64. Freight was slower in eight of the ten pairs, by 6 s at most. The job always times Cargo first, so an effect of the order would not show. Cargo stays in production until the owner decides (`FRT-15/kache`).
+So every gate passes except speed, which misses by 1.3% on x86_64 and 2.3% on ARM64. Freight was slower in eight of the ten pairs, by 6 s at most. The job always times Cargo first, so an effect of the order would not show. The owner accepted the miss, and since 2027-01-01 Kache tests and releases the Linux binaries that Freight builds ([6a4752c5](https://github.com/joshuarli/kache/commit/6a4752c56929195286cd38f7eef551253ab03399)). The paired comparison with Cargo runs only when someone starts it.
 
 ### Forge as Forge builds it
 
