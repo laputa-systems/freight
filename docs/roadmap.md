@@ -242,7 +242,7 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 **2027-01-02: Freight and Cargo are level on Kache, and the order of tasks is not the next gain.**
 Freight `4a1d183a` and Cargo built Kache's release binaries cold, one after the
 other on the same machine, in [Kache's CI](https://github.com/joshuarli/kache/actions/runs/53283661025)
-and in four alternating pairs on the shared 32-thread x86-64 host with eight jobs:
+and in four alternating pairs on the shared 32-thread x86-64 host with four jobs:
 
 | Machine | Cargo s | Freight s |
 | --- | ---: | ---: |
