@@ -239,6 +239,24 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 
 ## Going faster
 
+**2027-01-02: Freight and Cargo are level on Kache, and the order of tasks is not the next gain.**
+Freight `4a1d183a` and Cargo built Kache's release binaries cold, one after the
+other on the same machine, in [Kache's CI](https://github.com/joshuarli/kache/actions/runs/53283661025)
+and in four alternating pairs on the shared 32-thread x86-64 host with four jobs:
+
+| Machine | Cargo s | Freight s |
+| --- | ---: | ---: |
+| Hosted, x86-64 | 255 | 254 |
+| Hosted, ARM64 | 180 | 181 |
+| Shared host, median of 4 | 124.1 | 124.1 |
+
+Each hosted row is one pair, so a few seconds either way mean nothing. Weighing
+each unit by the time it took in an earlier build was tried for step 2 below. In
+the best case it saved 3 s of about 125 on the shared host, which is within the
+spread, so it was dropped with the history file it needs. Cargo's own timings
+put the longest chain of units at 94 s, so a build of Kache can only become much
+faster when that chain becomes shorter.
+
 **2027-01-02: the new launcher cuts a no-op build from 3.5 to 2.2 times Cargo.**
 Most of the no-op gap was the shell launcher, not Freight. The launcher of
 Buildlib `e04eea20` keeps a receipt for a verified runtime, so a warm start no
@@ -315,7 +333,7 @@ Kache's hosted results. No speed improvement has been proved. Freight's
 In this order:
 
 1. **Stop the compilers with the build.** Done; [differences](differences.md#behaviour) says what can stay.
-2. **Order of tasks and memory.** Weigh each unit by the time it took in an earlier build instead of by the number of units that wait for it, and compare that with Cargo's order. Limit what runs together by memory only if traces show pressure.
+2. **Order of tasks and memory.** Weighing units by earlier times was tried and dropped, as above. Limit what runs together by memory only if traces show pressure.
 3. **Repeated configuration probes and build-script reuse**, last. Reuse needs confined scripts and its own decision.
 
 One lane owns Buildlib's `run_tasks` at a time, and the C builds that use it keep their results and speed. Use the fixtures and made-up task graphs while changing the scheduler, Kache to check a change, and XSH to decide. No second executor, no other cache, no distributed builds, and no dependency resolution yet. Waiting for XSH's native compilation is not a plan here, because planning time is not the obstacle.
