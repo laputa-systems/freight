@@ -239,6 +239,25 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 
 ## Going faster
 
+**2027-01-02: the new launcher cuts a no-op build from 2.8 to 1.9 times Cargo.**
+Most of the no-op gap was the shell launcher, not Freight. The launcher of
+Buildlib `e04eea20` keeps a receipt for a verified runtime, so a warm start no
+longer hashes it again. Both launchers ran the same Freight tree with separate
+target directories and nothing to rebuild, 30 rounds in alternating order, on
+the shared 32-thread x86-64 musl host at load average 56. Milliseconds, median
+(range):
+
+| Build | Time |
+| --- | ---: |
+| Cargo | 41.5 (30.5–57.5) |
+| Freight, old launcher | 144.5 (104.7–207.8) |
+| Freight, new launcher | 89.8 (66.9–171.5) |
+
+The median paired ratio of new to old is 0.632. The host was busy, so compare
+only within this table. Freight's own XSH program took about as long as Cargo
+when started without the launcher, so the remaining gap is the launcher and the
+four `dd` processes of its jobserver.
+
 **2027-01-01: a smaller workspace exposes startup cost, not the Kache CI gap.**
 On the shared 32-thread x86-64 musl host, load average ranged from 11.57 to
 14.08 during the comparison. Freight `980eb742` and Cargo of
