@@ -239,7 +239,7 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 
 ## Going faster
 
-**2027-01-02: the new launcher cuts a no-op build from 2.8 to 1.9 times Cargo.**
+**2027-01-02: the new launcher cuts a no-op build from 3.5 to 2.2 times Cargo.**
 Most of the no-op gap was the shell launcher, not Freight. The launcher of
 Buildlib `e04eea20` keeps a receipt for a verified runtime, so a warm start no
 longer hashes it again. Both launchers ran the same Freight tree with separate
