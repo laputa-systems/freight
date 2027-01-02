@@ -239,6 +239,78 @@ Not part of it: choosing versions, changing a lockfile, publishing, and keys no 
 
 ## Going faster
 
+**2027-01-02: the new launcher cuts a no-op build from 3.5 to 2.2 times Cargo.**
+Most of the no-op gap was the shell launcher, not Freight. The launcher of
+Buildlib `e04eea20` keeps a receipt for a verified runtime, so a warm start no
+longer hashes it again. Both launchers ran the same Freight tree with separate
+target directories and nothing to rebuild, 30 rounds in alternating order, on
+the shared 32-thread x86-64 musl host at load average 56. Milliseconds, median
+(range):
+
+| Build | Time |
+| --- | ---: |
+| Cargo | 41.5 (30.5–57.5) |
+| Freight, old launcher | 144.5 (104.7–207.8) |
+| Freight, new launcher | 89.8 (66.9–171.5) |
+
+The median paired ratio of new to old is 0.632. The host was busy, so compare
+only within this table. Freight's own XSH program took about as long as Cargo
+when started without the launcher, so the remaining gap is the launcher and the
+four `dd` processes of its jobserver.
+
+**2027-01-01: a smaller workspace exposes startup cost, not the Kache CI gap.**
+On the shared 32-thread x86-64 musl host, load average ranged from 11.57 to
+14.08 during the comparison. Freight `980eb742` and Cargo of
+nightly-2026-11-09 built the fleet's fz `803eaf067d83371170c10b3bef96fe6fb492609b`
+offline with Kache 2.0.0-rc.3, four jobs and a 4 GiB admission limit. Each
+used its own target and initially empty Kache store. Stores were reset for
+each cold pair; after the last cold pair each tool kept its own store and
+outputs. The stores did not contain identical compiled bytes. A comment was
+appended to `src/main.rs` before each edit pair. The order alternated within
+pairs. Elapsed seconds, median (range):
+
+| Build | Pairs | Cargo | Freight | Median paired difference |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 3 | 5.675 (5.639–5.780) | 5.758 (5.722–7.469) | +0.119 |
+| One edit | 7 | 3.046 (3.017–3.178) | 3.143 (3.097–4.068) | +0.084 |
+| Nothing to do | 20 | 0.0211 (0.0182–0.0242) | 0.0629 (0.0535–0.0693) | +0.0427 |
+
+For the timed commands, `W` was a scratch directory in this worktree, `P`
+was the extracted fz tree, `T` was the absolute nightly toolchain directory,
+`FREIGHT` was this checkout, `CARGO_HOME` was an offline copy of the crate
+registry, and `TMPDIR`, `HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` were
+inside `W`. `PATH` began with
+`$T/bin`; `CARGO_NET_OFFLINE=true`, `CARGO_BUILD_JOBS=4`,
+`KACHE_HOST_CONFIG=''`, `KACHE_CONFIG=$W/no-kache-config` and
+`RUSTC_WRAPPER=/home/josh/.cargo/bin/kache`. Each tool used its own
+`KACHE_CACHE_DIR`, `KACHE_RUNTIME_DIR` and `KACHE_SOCKET_PATH` under `W`.
+The commands below were run from `P` inside `agent-admit --class bench
+--memory-max 4G`:
+
+```sh
+"$T/bin/cargo" build --release --locked --offline --target-dir "$W/tc"
+sh "$FREIGHT/bootstrap/buildlib-tasks" "$FREIGHT/src/freight.xsh" \
+  "$T" "$P" "$W/tf" --jobs 4 --wrapper /home/josh/.cargo/bin/kache \
+  --crates "$W/crates" -- --release --locked --offline
+```
+
+A separate 30-pair no-op diagnostic alternated the bootstrap command above
+with the same pinned XSH binary run directly, with `XSH_MODULE_PATH` pointing
+to the verified Buildlib cache. Their medians were 64.8 ms (range 56.9–69.8)
+and 20.4 ms (17.8–26.8). A separate process trace showed bootstrap running
+OpenSSL on the runtime and `sha256sum` on the modules before starting XSH;
+the direct run still started four `dd` processes for the jobserver. The
+bootstrap also performs ownership and other checks, so the 44.4 ms difference
+is the whole bootstrap path, not a measurement of hashing alone.
+
+Direct startup was a **failed idea as a fix**: it bypasses runtime and module
+integrity checks and is not equivalent to the supported command. No checks
+were removed. The largest observed no-op overhead lies in
+`bootstrap/buildlib-tasks`, outside this experiment's allowed write paths.
+The sample does not attribute the cold or one-edit gaps to a particular
+cause, establish compiler argument or environment parity for fz, or explain
+Kache's hosted results. No speed improvement has been proved. Freight's
+`make test` passed separately (114 tests, none skipped).
 
 In this order:
 
